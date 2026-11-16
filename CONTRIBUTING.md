@@ -1,0 +1,39 @@
+# Contributing
+
+## Layout
+
+```
+module/        everything that ships inside the flashable zip
+  bin/pbsr     the engine (POSIX sh)
+  webroot/     the WebUI (plain HTML/CSS/JS, no build step)
+tests/         engine and UI tests (Node + Playwright)
+tools/         build.sh (make the zip), lint.sh
+docs/          architecture notes
+```
+
+## Build
+
+```sh
+tools/build.sh          # -> dist/primal-bootscript-<version>.zip
+```
+
+Files in a git-ignored `private/` folder (`font.js`, `banner.jpg`,
+`banner-ksu.jpg`) are optional local overrides copied over the shipped ones.
+Forks: replace the banner and font unless you have permission (see NOTICE.md).
+
+## Check
+
+```sh
+tools/lint.sh           # eslint on the WebUI, `sh -n` on every shell script
+npm install --no-save playwright && npx playwright install chromium
+node tests/run.js       # runs the engine for real in a temp dir, drives the UI
+```
+
+## Rules
+
+- Shell code is POSIX `sh` only: no bashisms, no `local`, no awk. It must work
+  on every Android shell and root manager.
+- The WebUI talks to the device only through `sh bin/pbsr <command>`.
+- The `.js` files in `module/webroot/js` are classic scripts sharing one global
+  scope, loaded in the order listed in `index.html`.
+- Format with `prettier --write "module/webroot/**/*.{js,css,html}"`.

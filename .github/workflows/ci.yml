@@ -1,0 +1,16 @@
+name: CI
+on: [push, pull_request]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install -g eslint prettier
+      - run: tools/lint.sh
+      - run: prettier --check "module/webroot/**/*.{js,css,html}"
+      - run: tools/build.sh
+      - run: npm install --no-save playwright && npx playwright install --with-deps chromium
+      - run: node tests/run.js
