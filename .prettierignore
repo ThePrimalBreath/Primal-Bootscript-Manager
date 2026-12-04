@@ -1,0 +1,5 @@
+dist/
+private/
+module/bin/
+tests/
+module/webroot/font.js

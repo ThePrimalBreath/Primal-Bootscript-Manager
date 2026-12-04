@@ -1,0 +1,31 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check versions agree
+        run: |
+          prop=$(sed -n 's/^version=//p' module/module.prop)
+          json=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' module/update.json)
+          code_prop=$(sed -n 's/^versionCode=//p' module/module.prop)
+          code_json=$(sed -n 's/.*"versionCode": *\([0-9]*\).*/\1/p' module/update.json)
+          echo "tag=$GITHUB_REF_NAME prop=$prop json=$json codes=$code_prop/$code_json"
+          [ "$GITHUB_REF_NAME" = "$prop" ] && [ "$prop" = "$json" ] && [ "$code_prop" = "$code_json" ]
+      - run: tools/build.sh
+      - name: Check the zip named in update.json was built
+        run: |
+          zip=$(sed -n 's#.*"zipUrl": *"[^"]*/\([^"/]*\.zip\)".*#\1#p' module/update.json)
+          test -f "dist/$zip"
+          cd dist && sha256sum "$zip" > "$zip.sha256"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete "$GITHUB_REF_NAME" --yes 2>/dev/null || true
+          gh release create "$GITHUB_REF_NAME" dist/primal-bootscript-manager-*.zip dist/*.sha256 --title "Primal Bootscript Manager $GITHUB_REF_NAME" --generate-notes --latest

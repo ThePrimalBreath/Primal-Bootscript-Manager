@@ -1,0 +1,8 @@
+id=primal-bootscript-manager
+name=Primal Bootscript Manager
+version=v1.0
+versionCode=24
+author=Primal Breath
+description=Create and manage custom shell bootscripts from a WebUI, with success checks, logs, a bootloop guard and backups.
+banner=banner.jpg
+updateJson=https://raw.githubusercontent.com/ThePrimalBreath/Primal-Bootscript-Manager/main/module/update.json

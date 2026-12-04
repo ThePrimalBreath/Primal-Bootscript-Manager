@@ -1,0 +1,12 @@
+changelog:
+  exclude:
+    labels: [skip-changelog]
+  categories:
+    - title: New
+      labels: [enhancement]
+    - title: Fixed
+      labels: [bug]
+    - title: Docs and tooling
+      labels: [documentation, ci]
+    - title: Other changes
+      labels: ["*"]
