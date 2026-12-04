@@ -4,10 +4,10 @@
 
 **Create and manage custom shell bootscripts from a WebUI, with success checks, logs, a bootloop guard and backups**
 
-[![Release](https://img.shields.io/github/v/release/ThePrimalBreath/primal-bootscript-manager?style=flat-square)](https://github.com/ThePrimalBreath/primal-bootscript-manager/releases/latest)
-[![Build](https://img.shields.io/github/actions/workflow/status/ThePrimalBreath/primal-bootscript-manager/build.yml?style=flat-square)](https://github.com/ThePrimalBreath/primal-bootscript-manager/actions/workflows/build.yml)
-[![Downloads](https://img.shields.io/github/downloads/ThePrimalBreath/primal-bootscript-manager/total?style=flat-square)](https://github.com/ThePrimalBreath/primal-bootscript-manager/releases)
-[![License](https://img.shields.io/github/license/ThePrimalBreath/primal-bootscript-manager?style=flat-square)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/ThePrimalBreath/Primal-Bootscript-Manager?style=flat-square)](https://github.com/ThePrimalBreath/Primal-Bootscript-Manager/releases/latest)
+[![Build](https://img.shields.io/github/actions/workflow/status/ThePrimalBreath/Primal-Bootscript-Manager/build.yml?style=flat-square)](https://github.com/ThePrimalBreath/Primal-Bootscript-Manager/actions/workflows/build.yml)
+[![Downloads](https://img.shields.io/github/downloads/ThePrimalBreath/Primal-Bootscript-Manager/total?style=flat-square)](https://github.com/ThePrimalBreath/Primal-Bootscript-Manager/releases)
+[![License](https://img.shields.io/github/license/ThePrimalBreath/Primal-Bootscript-Manager?style=flat-square)](LICENSE)
 
 </div>
 
