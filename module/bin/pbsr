@@ -2387,7 +2387,7 @@ cmd_home() { cmd_list; cmd_guard info; cmd_settings get; cmd_scan; }
 cmd_page() { # settings
   case "$1" in
     settings)
-      cmd_settings get; cmd_guard info; cmd_backup list; cmd_trash list
+      cmd_settings get; cmd_guard info; cmd_backup list; cmd_trash list; cmd_snapshot list
       for _dk in $SETTING_KEYS; do echo "D|$_dk|$(default_for "$_dk")"; done
       echo "K|WAIT_CUSTOM_B64|$(kv_get "$SETTINGS_F" WAIT_CUSTOM_B64)"; for _ak in ACTION_MODE ACTION_CMD_B64 ACTION_RECENT_B64 ACTION_FAV_B64; do echo "K|$_ak|$(kv_get "$SETTINGS_F" "$_ak")"; done; echo "P|err|$(b64enc < "$ERRPAT_F")"; echo "P|ign|$(b64enc < "$IGNPAT_F")" ;;
     *) return 2 ;;

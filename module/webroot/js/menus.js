@@ -206,7 +206,7 @@ async function bkMenu(name) {
   };
   document.addEventListener('pointerdown', (e) => {
     const row = e.target.closest && e.target.closest('.row[data-id]');
-    const bk = e.target.closest && e.target.closest('[data-bk]');
+    const bk = e.target.closest && e.target.closest('[data-bk],[data-snap]');
     if (bk && cur().view === 'settings') {
       sx = e.clientX;
       sy = e.clientY;
@@ -219,7 +219,8 @@ async function bkMenu(name) {
             /* ignore */
           }
         }
-        bkMenu(bk.dataset.bk);
+        if (bk.dataset.snap) snapMenu(bk.dataset.snap);
+        else bkMenu(bk.dataset.bk);
       }, 500);
       return;
     }
@@ -254,11 +255,14 @@ async function bkMenu(name) {
   );
   document.addEventListener('contextmenu', (e) => {
     const row = e.target.closest && e.target.closest('.row[data-id]');
-    const bk = e.target.closest && e.target.closest('[data-bk]');
+    const bk = e.target.closest && e.target.closest('[data-bk],[data-snap]');
     if (bk && cur().view === 'settings') {
       e.preventDefault();
       clear();
-      if (Date.now() - fired > 700) bkMenu(bk.dataset.bk);
+      if (Date.now() - fired > 700) {
+        if (bk.dataset.snap) snapMenu(bk.dataset.snap);
+        else bkMenu(bk.dataset.bk);
+      }
       return;
     }
     if (row && cur().view === 'home') {

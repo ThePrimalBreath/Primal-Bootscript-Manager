@@ -18,10 +18,12 @@ async function loadSettings() {
   S.guard = parseGuard((lns.find((l) => l.startsWith('G|')) || '').split('|'));
   S.backups = { dir: '', files: [] };
   S.trash = [];
+  S.snaps = [];
   for (const l of lns) {
     const f = l.split('|');
     if (f[0] === 'B') S.backups.files.push({ name: f[1], size: Number(f[2]) || 0, mtime: f[3] });
     if (f[0] === 'DIR') S.backups.dir = f[1];
+    if (f[0] === 'N') S.snaps.push({ n: f[1], reason: f[2], time: f[3], count: Number(f[4]) || 0, ver: f[5] || '' });
     if (f[0] === 'T') S.trash.push({ id: f[1], name: dec(f[2] || ''), stage: f[3], left: f[5], kind: f[6] });
     if (f[0] === 'P' && !S.patterns) (S._pat = S._pat || {})[f[1]] = dec(f[2] || '');
   }
@@ -181,7 +183,10 @@ function settingsHTML() {
                 .join('')
             : `<div class="muted">None yet in ${esc((S.backups && S.backups.dir) || '/sdcard/Backups/PrimalBootscriptManager')}</div>`
       }
-      <p class="muted" style="margin:6px 4px 0;font-size:12px">Touch and hold a backup for more choices.</p>
+      <div class="sub-h">Safety copies</div>
+      <p class="muted" style="margin:0 4px 8px;font-size:12px;line-height:16px">Saved automatically before each update, restore and import. The newest ${esc(S.settings.SNAPSHOT_KEEP || S.defaults.SNAPSHOT_KEEP || '5')} are kept.</p>
+      ${snapsHTML()}
+      <p class="muted" style="margin:6px 4px 0;font-size:12px">Touch and hold a backup or safety copy for more choices.</p>
       <div class="sub-h">One script</div>
       <div class="btn-row"><button class="btn tonal" data-act="import-script-pick">Import a script file</button></div>
       <div class="sub-h">Paste text instead</div>
@@ -305,6 +310,73 @@ function shortcutInner() {
         ? `<p class="muted" style="margin:8px 4px 0;font-size:12px;line-height:16px">${has ? 'There is already a shortcut. Adding again makes another one.' : 'The icon is a green power symbol in a console window.'}</p>`
         : '<p class="muted" style="margin:8px 4px 0;font-size:12px;line-height:16px">Open this WebUI from WebUI X or MMRL to add a shortcut. Your current WebUI host does not offer it.</p>'
     }`;
+}
+/* ---- safety copies (automatic snapshots) ---- */
+const SNAP_WHY = {
+  update: 'Before an update',
+  restore: 'Before a restore',
+  import: 'Before an import',
+  'before-rollback': 'Before going back',
+};
+function snapTitle(x) {
+  return SNAP_WHY[x.reason] || x.reason;
+}
+function snapSub(x) {
+  const t = fmtDateTime(x.time) || 'time unknown';
+  return `${t} · ${x.count} script${x.count === 1 ? '' : 's'}${x.ver ? ` · v${x.ver}` : ''}`;
+}
+function snapsHTML() {
+  if (!S.snaps) return '';
+  if (!S.snaps.length) return '<div class="muted">None yet</div>';
+  return S.snaps
+    .map(
+      (x) =>
+        `<div class="list-item" data-snap="${esc(x.n)}" style="background:var(--m-surface)"><div class="li-main"><div class="li-title">${esc(snapTitle(x))}</div><div class="li-sub">${esc(snapSub(x))}</div></div><button class="btn tonal" data-act="snap-restore" data-n="${esc(x.n)}">Restore</button></div>`
+    )
+    .join('');
+}
+async function snapRestore(n) {
+  const x = (S.snaps || []).find((y) => y.n === String(n));
+  if (!x) return;
+  const ok = await confirmDialog(
+    'Go back to this safety copy?',
+    `${snapTitle(x)}, ${snapSub(x)}.\n\nYour scripts, settings, error patterns and theme go back to how they were then. Your current setup is saved as a new safety copy first, so you can undo this.`,
+    'Restore'
+  );
+  if (!ok) return;
+  const r = await bsr(['snapshot', 'restore', String(n)]);
+  if (!r.ok || !r.out.startsWith('OK')) {
+    toast('Could not restore that safety copy');
+    return;
+  }
+  S.patterns = null;
+  S.homeDirty = true;
+  toast('Safety copy restored');
+  await loadHome();
+  await loadSettings();
+  if (cur().view === 'settings') renderSettings();
+}
+async function snapDelete(n) {
+  if (!(await confirmDialog('Delete this safety copy?', 'It cannot be brought back.', 'Delete', true))) return;
+  await bsr(['snapshot', 'delete', String(n)]);
+  await loadSettings();
+  if (cur().view === 'settings') renderSettings();
+  toast('Deleted');
+}
+async function snapMenu(n) {
+  const x = (S.snaps || []).find((y) => y.n === String(n));
+  if (!x) return;
+  const v = await dialog({
+    title: snapTitle(x),
+    body: snapSub(x),
+    actions: [
+      { label: 'Restore', value: 'restore', kind: 'tonal wide', pos: 'above' },
+      { label: 'Delete', value: 'del', kind: 'danger wide', pos: 'above' },
+      { label: 'Cancel', value: null },
+    ],
+  });
+  if (v === 'restore') await snapRestore(n);
+  if (v === 'del') await snapDelete(n);
 }
 function renderSettings() {
   const draw = () => {

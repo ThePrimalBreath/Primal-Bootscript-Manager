@@ -25,6 +25,7 @@ const actions = {
     );
   },
   'trash-restore': (el) => trashRestore(el.dataset.id),
+  'snap-restore': (el) => snapRestore(el.dataset.n),
   'trash-delete': async (el) => {
     if (!(await confirmDialog('Delete forever?', 'This copy cannot be brought back.', 'Delete', true))) return;
     await bsr(['trash', 'delete', el.dataset.id]);
