@@ -82,4 +82,4 @@ Details are in [NOTICE.md](NOTICE.md).
 
 ## License
 
-Free to use with credit; derivative works must use the same license. [GPL-3.0 with an attribution term](LICENSE) © Primal Breath.
+Free to use with credit; derivative works must use the same license. [GPL-3.0](LICENSE) © Primal Breath, with an attribution term under section 7(b) set out in [NOTICE.md](NOTICE.md).
