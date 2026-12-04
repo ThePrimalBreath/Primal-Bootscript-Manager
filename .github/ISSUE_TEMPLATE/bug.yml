@@ -1,0 +1,45 @@
+name: Bug report
+description: Something in Primal Bootscript Manager does not work as expected
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: Steps to reproduce, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: input
+    id: root
+    attributes:
+      label: Root manager and version
+      placeholder: KernelSU Next 1.x, Magisk 28, APatch ...
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device, ROM and kernel
+      placeholder: Redmi Note 15 5G, HyperOS, Wild Kernel
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Primal Bootscript Manager version
+      placeholder: v1.0 (see Settings > About)
+    validations:
+      required: true
+  - type: dropdown
+    id: stage
+    attributes:
+      label: Boot stage involved
+      options: [Super early, Standard, Post-boot, WebUI only, Not sure]
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: Settings > Action button > Diagnostics, or the script's log from the Logs page.
+      render: shell

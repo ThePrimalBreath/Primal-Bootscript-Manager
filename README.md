@@ -1,4 +1,19 @@
+<div align="center">
+
 # Primal Bootscript Manager
+
+**Create and manage custom shell bootscripts from a WebUI, with success checks, logs, a bootloop guard and backups**
+
+[![Release](https://img.shields.io/github/v/release/ThePrimalBreath/primal-bootscript-manager?style=flat-square)](https://github.com/ThePrimalBreath/primal-bootscript-manager/releases/latest)
+[![Build](https://img.shields.io/github/actions/workflow/status/ThePrimalBreath/primal-bootscript-manager/build.yml?style=flat-square)](https://github.com/ThePrimalBreath/primal-bootscript-manager/actions/workflows/build.yml)
+[![Downloads](https://img.shields.io/github/downloads/ThePrimalBreath/primal-bootscript-manager/total?style=flat-square)](https://github.com/ThePrimalBreath/primal-bootscript-manager/releases)
+[![License](https://img.shields.io/github/license/ThePrimalBreath/primal-bootscript-manager?style=flat-square)](LICENSE)
+
+</div>
+
+> [!CAUTION]
+> Boot scripts run as root, and a bad one can cause a bootloop. Back up your data, know how to disable modules from your root manager's safe mode or recovery, and only run commands you understand. The built-in bootloop guard helps, but it cannot protect against everything.
+
 
 Run your own shell scripts at boot and manage them from a WebUI. A module for
 KernelSU, KernelSU Next, Magisk and APatch (same module format).
