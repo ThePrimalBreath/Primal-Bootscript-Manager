@@ -13,7 +13,7 @@ body:
     id: root
     attributes:
       label: Root manager and version
-      placeholder: KernelSU Next 1.x, Magisk 28, APatch ...
+      placeholder: KernelSU 1.x, Magisk 28, APatch ...
     validations:
       required: true
   - type: input

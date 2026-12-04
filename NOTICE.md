@@ -15,17 +15,8 @@ PARTICULAR PURPOSE. See the GNU General Public License for more details.
 
 Attribution: anyone who uses, copies, modifies or distributes this work, or a
 work based on it, must keep the credit "Primal Bootscript Manager by Primal
-Breath" (and the credits below) in their README and in the program's About /
-module description. Derived works must be released under this same license
-(GPL-3.0 with these terms).
+Breath" in their README and in the program's About / module description.
+Derived works must be released under this same license (GPL-3.0 with these
+terms).
 
-## Credits
-
-- **Primal Bootscript Manager** by Primal Breath.
-- **Module banner art:** Dethklok and the show Metalocalypse. Used with the
-  permission of Brandon Small. All rights to the characters and artwork remain
-  with their owners; this credit and permission do not extend to anyone else, so
-  forks that reuse `module/banner.jpg` / `banner-ksu.jpg` need their own
-  permission or should replace them.
-- **Title font** (`module/webroot/font.js`, embedded): used with the permission
-  of its owner; it is not covered by this project's license.
+Author: Primal Breath

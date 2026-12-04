@@ -48,10 +48,16 @@ Scripts already in `/data/adb/post-fs-data.d` and `/data/adb/service.d` appear
 greyed in their box. Tap one to view it, import it (safety-checked, original
 moved into the app), hide it or delete it (copied to the trash first).
 
-## Trash and safety backups
+## Trash and safety copies
 
 Deleted scripts go to the trash (7 days by default, adjustable) with Undo and
-restore. Restores and replacing imports take a safety backup first.
+restore.
+
+Before each update, restore and replacing import, the module saves a safety copy
+of your scripts, settings, error patterns and theme (the newest 5 are kept).
+They are listed under Settings > Backup & restore > Safety copies. Restore puts
+everything back the way it was; your current setup is saved as a new safety copy
+first, so a restore can be undone. Long-press a safety copy to delete it.
 
 ## Logs
 

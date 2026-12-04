@@ -19,7 +19,6 @@ tools/build.sh          # -> dist/primal-bootscript-manager-<version>.zip
 
 Files in a git-ignored `private/` folder (`font.js`, `banner.jpg`,
 `banner-ksu.jpg`) are optional local overrides copied over the shipped ones.
-Forks: replace the banner and font unless you have permission (see NOTICE.md).
 
 ## Check
 

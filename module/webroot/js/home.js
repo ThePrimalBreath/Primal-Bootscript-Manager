@@ -121,7 +121,7 @@ function homeHTML() {
     const fatal = S.loadError.fatal;
     const msg =
       fatal === 'NO_KSU'
-        ? 'This page needs a root manager that provides the KernelSU WebUI API (KernelSU Next, or WebUI X on Magisk). Open it from the module there.'
+        ? 'This page needs a root manager that provides the KernelSU WebUI API (KernelSU, or WebUI X on Magisk). Open it from the module there.'
         : fatal === 'TIMEOUT'
           ? 'Commands are not answering. In WebUI X, enable the advanced/KernelSU API for this module, then reopen it.'
           : `Could not run the module's backend. If you just installed or updated it, reboot first.\n${(S.loadError.err || S.loadError.out || '').slice(0, 200)}`;

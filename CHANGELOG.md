@@ -15,7 +15,7 @@ First public release.
 - Success checks: exit code, output scan, read-back, or a custom check command.
 - Review panel for risky or broken scripts, and signatures for tamper detection.
 - Logs, last-boot card, boot summary notification and bootloop guard.
-- Backup and restore, single-script export and import, trash, safety backups and found-on-phone import.
+- Backup and restore, single-script export and import, trash, found-on-phone import, and safety copies saved before each update, restore and import (listed in Settings with Restore).
 - Action button modes, power menu, home-screen shortcut and themes.
 - Update checks through `updateJson`.
 
