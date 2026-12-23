@@ -118,7 +118,7 @@ function settingsHTML() {
     </section>
 
     <section class="card"><h2>Time limits</h2>
-      ${numField('EARLY_BUDGET', 'Super early: total budget (s)', 'All super-early scripts together. Max 9, because the root manager stops this stage at 10 s')}
+      ${numField('EARLY_BUDGET', 'Super early: total budget (s)', 'All super-early scripts together. Max 8, because KernelSU and APatch stop this stage at 10 s')}
       ${numField('EARLY_TIMEOUT', 'Super early: per script (s)', 'Used when a script has no limit of its own. Max 9')}
       ${numField('STANDARD_TIMEOUT', 'Standard: per script (s)', 'Used when a script has no limit of its own')}
       ${numField('POST_TIMEOUT', 'Post-boot: per script (s)', 'Used when a script has no limit of its own')}
@@ -187,6 +187,7 @@ function settingsHTML() {
       <p class="muted" style="margin:0 4px 8px;font-size:12px;line-height:16px">Saved automatically before each update, restore and import. The newest ${esc(S.settings.SNAPSHOT_KEEP || S.defaults.SNAPSHOT_KEEP || '5')} are kept.</p>
       ${snapsHTML()}
       <p class="muted" style="margin:6px 4px 0;font-size:12px">Touch and hold a backup or safety copy for more choices.</p>
+      <div class="switch-row"><div><div class="s-title">Wipe data on uninstall</div><div class="s-sub">Off (default): your scripts and settings stay on the phone, paused. On: removing the module deletes them. Backups are never touched.</div></div>${sw('set-WIPE_ON_UNINSTALL', on('WIPE_ON_UNINSTALL'))}</div>
       <div class="sub-h">One script</div>
       <div class="btn-row"><button class="btn tonal" data-act="import-script-pick">Import a script file</button></div>
       <div class="sub-h">Paste text instead</div>
@@ -346,7 +347,7 @@ async function snapRestore(n) {
   if (!ok) return;
   const r = await bsr(['snapshot', 'restore', String(n)]);
   if (!r.ok || !r.out.startsWith('OK')) {
-    toast('Could not restore that safety copy');
+    toast(`Could not restore that safety copy: ${(r.out.split('|')[1] || r.err || '').trim().slice(0, 100)}`, 7000);
     return;
   }
   S.patterns = null;
@@ -358,10 +359,10 @@ async function snapRestore(n) {
 }
 async function snapDelete(n) {
   if (!(await confirmDialog('Delete this safety copy?', 'It cannot be brought back.', 'Delete', true))) return;
-  await bsr(['snapshot', 'delete', String(n)]);
+  const ok = await did('delete it', ['snapshot', 'delete', String(n)]);
   await loadSettings();
   if (cur().view === 'settings') renderSettings();
-  toast('Deleted');
+  if (ok) toast('Deleted');
 }
 async function snapMenu(n) {
   const x = (S.snaps || []).find((y) => y.n === String(n));
@@ -402,13 +403,22 @@ async function setSetting(key, value) {
 }
 
 /* ---- backup / restore ---- */
+// One script's text, or null when it could not be read. An empty answer must never end up in a backup.
+async function readScript(id) {
+  const [g, m] = await Promise.all([bsr(['get', id]), bsr(['meta', id])]);
+  return g.ok && g.out.trim() && m.ok && m.out.startsWith('M|') ? { meta: m.out, body: dec(g.out.trim()) } : null;
+}
+
 async function exportBackup() {
   toast('Exporting…', 1500);
   const scripts = [];
   for (const s of S.scripts) {
-    const g = await bsr(['get', s.id]);
-    const mr = await bsr(['meta', s.id]);
-    const mf = (mr.out || '').trim().split('|');
+    const rd = await readScript(s.id);
+    if (!rd) {
+      toast(`Export stopped: "${s.name}" could not be read. No backup was saved.`, 7000);
+      return;
+    }
+    const mf = rd.meta.trim().split('|');
     const sig =
       mf[0] === 'M'
         ? {
@@ -443,7 +453,7 @@ async function exportBackup() {
       requirePrev: s.requirePrev,
       stop: s.stop,
       reviewIgn: s.reviewIgn,
-      body: dec(g.out.trim()),
+      body: rd.body,
     });
   }
   const settings = {};
@@ -672,12 +682,50 @@ async function restoreFlow(text, selectiveFirst) {
   }
   const early = sel.scripts.some((i) => data.scripts[i] && data.scripts[i].stage === 'early');
   if (early && !S.hideEarly && !(await earlyWarning())) return;
+  // Backup files sit in shared storage, where other apps can change them, and scripts run as root.
+  toast('Checking the scripts…', 20000);
+  const risky = [];
+  for (const i of sel.scripts) {
+    const s = data.scripts[i];
+    if (!s || s.enabled === false || typeof s.body !== 'string') continue;
+    if (await isRisky(s)) risky.push(i);
+  }
+  hideToast();
+  if (risky.length) {
+    const v = await dialog({
+      title: 'Look at these first',
+      body: `The safety check found something dangerous in, or could not check:\n\n${risky.map((i) => `• ${String(data.scripts[i].name || data.scripts[i].id).slice(0, 80)}`).join('\n')}\n\nThey run as root. Restore them switched off, so you can read them before they run?`,
+      actions: [
+        { label: 'Cancel', value: null },
+        { label: 'Restore as saved', value: 'asis', kind: 'danger' },
+        { label: 'Restore switched off', value: 'off', kind: 'filled' },
+      ],
+    });
+    if (!v) return;
+    if (v === 'off') risky.forEach((i) => (data.scripts[i].enabled = false));
+  }
+  if (!(await did('save a safety copy, so nothing was restored', ['snapshot', 'create', 'restore'], 60000))) return;
   await applyBackup(data, sel);
+}
+
+// The script itself, plus its own check and wait commands: all of them run as root.
+async function isRisky(s) {
+  for (const t of [s.body, s.verify, s.waitCustom]) {
+    if (typeof t !== 'string' || !t.trim()) continue;
+    const r = await reviewFindings(t, s.stage);
+    if (!r || lines(r.out).some((l) => l.startsWith('F|danger'))) return true;
+  }
+  return false;
 }
 
 async function applyBackup(data, sel) {
   const byStage = { early: [], standard: [], post: [] };
-  let saved = 0;
+  let saved = 0,
+    failed = 0;
+  const put = async (args) => {
+    const r = await bsr(args);
+    if (!r.ok || !r.out.startsWith('OK')) failed += 1;
+  };
   for (const i of sel.scripts) {
     const s = data.scripts[i];
     if (!s || !STAGES.some((x) => x.id === s.stage) || typeof s.body !== 'string') continue;
@@ -715,19 +763,19 @@ async function applyBackup(data, sel) {
       saved += 1;
       byStage[s.stage].push({ id, p: Number(s.priority) || 0 });
       if (hasSig) {
-        await bsr(['sign', id, g.imported ? '1' : '0', `${g.created}${g.edited}`, g.sigId]);
-        if (g.comment) await bsr(['meta', 'comment', id, enc(g.comment)]);
-        if (g.hidden) await bsr(['meta', 'hide', id, '1']);
+        await put(['sign', id, g.imported ? '1' : '0', `${g.created}${g.edited}`, g.sigId]);
+        if (g.comment) await put(['meta', 'comment', id, enc(g.comment)]);
+        if (g.hidden) await put(['meta', 'hide', id, '1']);
       }
       if (Array.isArray(s.reviewIgn)) {
         const ig = s.reviewIgn.filter((x) => /^[a-z0-9_-]+$/.test(x));
-        if (ig.length) await bsr(['ign', id, ig.join(',')]);
+        if (ig.length) await put(['ign', id, ig.join(',')]);
       }
     }
   }
   for (const st of Object.keys(byStage)) {
     if (byStage[st].length)
-      await bsr([
+      await put([
         'order',
         st,
         byStage[st]
@@ -739,13 +787,13 @@ async function applyBackup(data, sel) {
   if (sel.settings && data.settings && typeof data.settings === 'object') {
     for (const k of SETTING_KEYS)
       if (Number.isInteger(data.settings[k]) && data.settings[k] >= 0)
-        await bsr(['settings', 'set', k, String(data.settings[k])]);
+        await put(['settings', 'set', k, String(data.settings[k])]);
     if (typeof data.waitCustom === 'string')
-      await bsr(['settings', 'str', 'set', 'WAIT_CUSTOM_B64', enc(data.waitCustom)]);
+      await put(['settings', 'str', 'set', 'WAIT_CUSTOM_B64', enc(data.waitCustom)]);
   }
   if (sel.patterns && data.patterns) {
-    if (typeof data.patterns.err === 'string') await bsr(['pat', 'set', 'err', enc(data.patterns.err)]);
-    if (typeof data.patterns.ign === 'string') await bsr(['pat', 'set', 'ign', enc(data.patterns.ign)]);
+    if (typeof data.patterns.err === 'string') await put(['pat', 'set', 'err', enc(data.patterns.err)]);
+    if (typeof data.patterns.ign === 'string') await put(['pat', 'set', 'ign', enc(data.patterns.ign)]);
   }
   if (sel.appearance && data.appearance && THEMES.some((x) => x[0] === data.appearance.theme)) {
     const a = data.appearance;
@@ -753,15 +801,18 @@ async function applyBackup(data, sel) {
     TH.style = [1, 2, 3, 4].includes(Number(a.style)) ? Number(a.style) : 1;
     TH.anim = Number.isFinite(Number(a.anim)) ? (Number(a.anim) <= 1 && a.anim !== 0 ? 50 : Number(a.anim)) : 50;
     TH.seed = /^[0-9,-]{1,60}$/.test(a.seed || '') ? a.seed : '';
-    await bsr(['settings', 'ui', 'THEME', TH.theme]);
-    await bsr(['settings', 'ui', 'TRIPPY_STYLE', String(TH.style)]);
-    await bsr(['settings', 'ui', 'TRIPPY_ANIM', String(Math.round(TH.anim))]);
-    if (TH.seed) await bsr(['settings', 'ui', 'TRIPPY_SEED', TH.seed]);
+    await put(['settings', 'ui', 'THEME', TH.theme]);
+    await put(['settings', 'ui', 'TRIPPY_STYLE', String(TH.style)]);
+    await put(['settings', 'ui', 'TRIPPY_ANIM', String(Math.round(TH.anim))]);
+    if (TH.seed) await put(['settings', 'ui', 'TRIPPY_SEED', TH.seed]);
     applyTheme();
     cacheTheme();
   }
   S.patterns = null;
-  toast(`Restored ${saved} of ${sel.scripts.length} scripts`);
+  toast(
+    `Restored ${saved} of ${sel.scripts.length} scripts${failed ? `. ${failed} other change${failed === 1 ? '' : 's'} could not be saved` : ''}`,
+    failed ? 8000 : 3200
+  );
   await loadHome();
   await loadSettings();
   if (cur().view === 'settings') renderSettings();
@@ -778,8 +829,12 @@ const fileSafe = (n) =>
 async function exportScript(id) {
   const s = S.scripts.find((x) => x.id === id);
   if (!s) return;
-  const [g, mr] = await Promise.all([bsr(['get', id]), bsr(['meta', id])]);
-  const mf = (mr.out || '').trim().split('|');
+  const rd = await readScript(id);
+  if (!rd) {
+    toast(`Export stopped: "${s.name}" could not be read. Nothing was saved.`, 7000);
+    return;
+  }
+  const mf = rd.meta.trim().split('|');
   const sig =
     mf[0] === 'M'
       ? {
@@ -817,7 +872,7 @@ async function exportScript(id) {
         requirePrev: s.requirePrev,
         stop: s.stop,
         reviewIgn: s.reviewIgn,
-        body: dec(g.out.trim()),
+        body: rd.body,
       },
     },
     null,
@@ -914,6 +969,12 @@ async function importScriptFlow(text, stageOverride, replaceCurrent) {
       keepSig = false;
     }
   }
+  if (byteLen(sc.body) > MAX_BODY) {
+    await okDialog("Can't import this", 'That script is too long (90 KB max).');
+    return;
+  }
+  if (id && !(await did('save a safety copy, so nothing was replaced', ['snapshot', 'create', 'import'], 60000)))
+    return;
   if (!id) id = makeId(name);
   const n = (x, lo, hi) => Math.min(hi, Math.max(lo, parseInt(x, 10) || 0));
   const r = await bsr([
@@ -952,9 +1013,11 @@ async function importScriptFlow(text, stageOverride, replaceCurrent) {
     S.stack.pop();
   }
   await openEdit(id);
+  const extra = await isRisky({ body: '', verify: sc.verify, waitCustom: sc.waitCustom, stage });
   await okDialog(
     'Imported, and switched off',
-    'This script came from a file and runs as root. Read it before you turn it on. The check below looks it over first. Its "don\'t show again" choices were not copied.'
+    (extra ? 'Careful: its own check or wait command looks dangerous. Read those under the options too.\n\n' : '') +
+      'This script came from a file and runs as root. Read it before you turn it on. The check below looks it over first. Its "don\'t show again" choices were not copied.'
   );
   await reviewScript('Continue');
 }

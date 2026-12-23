@@ -32,6 +32,11 @@ async function back() {
   render();
 }
 window.addEventListener('popstate', async () => {
+  if (dialogBack) {
+    history.pushState({ app: 1 }, '');
+    dialogBack();
+    return;
+  }
   if (S.stack.length > 1) {
     history.pushState({ app: 1 }, '');
     await back();

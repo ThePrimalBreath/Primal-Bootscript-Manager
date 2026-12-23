@@ -6,7 +6,7 @@ The full reference for Primal Bootscript Manager. Start with the [README](../REA
 
 | Box                                                                                 | Runs                                  | Notes                                                                                                                                                                                                                                                        |
 | ----------------------------------------------------------------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Super early boot (hidden until switched on in Settings, or until a script is in it) | `post-fs-data`, before Android starts | Blocks boot. The root manager stops this stage after about 10 seconds, so the box gets a short budget (default 8 s, max 9). Avoid `settings`, `pm`, `cmd` and the network. Use `resetprop -n`, not `setprop`. You are warned each time you move a script in. |
+| Super early boot (hidden until switched on in Settings, or until a script is in it) | `post-fs-data`, before Android starts | Blocks boot. KernelSU and APatch stop this stage after about 10 seconds, so the box gets a short budget (8 s at most). Avoid `settings`, `pm`, `cmd` and the network. Use `resetprop -n`, not `setprop`. You are warned each time you move a script in. |
 | Standard                                                                            | `service.sh` (late start)             | Runs alongside the rest of boot. Android services may not be ready.                                                                                                                                                                                          |
 | Post-boot                                                                           | the manager's boot-completed stage    | Android has finished booting. Most scripts belong here. If the manager doesn't run the stage, a fallback in `service.sh` starts it after 5 s.                                                                                                                |
 
@@ -80,7 +80,12 @@ priority.
 If the phone doesn't finish booting, the guard counts it. After the number of
 failed boots you set (default 2, up to 5) it steps in for the stages you choose:
 safe mode (skip those scripts until you tap Resume), switch off the script that
-was running, or switch off every script in scope.
+was running, or switch off every script in scope. If it switched scripts off and
+the phone still doesn't boot, the next trip is safe mode.
+
+With "All stages" (the default) it also counts boots that crash or restart while
+the post-boot scripts run, or within 30 seconds after. A script that restarts the
+phone later than that, or a background script with a longer delay, isn't caught.
 
 **Emergency stop without the app:** create an empty file
 `/data/adb/primal-bootscript-manager/skip_all` (recovery or adb). No scripts run until

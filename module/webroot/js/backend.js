@@ -27,6 +27,17 @@ function execRaw(cmd, timeoutMs = 30000) {
     }
   });
 }
+// For actions that change something: true only when the engine confirmed it, otherwise the reason is shown.
+async function did(what, args, timeoutMs) {
+  const r = await bsr(args, timeoutMs);
+  if (r.ok && r.out.startsWith('OK')) return true;
+  const why = r.out.startsWith('ERR|') ? r.out.slice(4) : r.err || r.out || 'no answer from the module';
+  toast(`Could not ${what}: ${why.trim().slice(0, 120)}`, 7000);
+  return false;
+}
+// The whole engine call is one argument for Linux, which allows 128 KB; base64 adds a third.
+const MAX_BODY = 90000;
+const byteLen = (s) => new Blob([s]).size;
 const q = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 
 async function bsr(args, timeoutMs) {

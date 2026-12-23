@@ -118,6 +118,7 @@ function toastUndo(msg, fn) {
   snackTimer = setTimeout(done, 7000);
 }
 
+let dialogBack = null; // Android's Back closes an open dialog the way its Cancel does
 function dialog({ title, body, html, actions, close }) {
   return new Promise((resolve) => {
     const root = $('#modal-root');
@@ -130,9 +131,17 @@ function dialog({ title, body, html, actions, close }) {
       ${above.length ? `<div class="d-above">${above.map(btn).join('')}</div>` : ''}
       <div class="d-actions">${below.map(btn).join('')}</div>
     </div></div>`;
+    const no = actions.find((a) => a.value == null || a.value === false || ['cancel', 'keep'].includes(a.value));
+    dialogBack = () => {
+      root.onclick = null;
+      root.innerHTML = '';
+      dialogBack = null;
+      resolve(no || actions.length > 1 ? (no || { value: null }).value : actions[0].value);
+    };
     root.onclick = (ev) => {
       const b = ev.target.closest('[data-i]');
       if (!b) return;
+      dialogBack = null;
       root.onclick = null;
       root.innerHTML = '';
       resolve(b.dataset.i === 'x' ? null : actions[Number(b.dataset.i)].value);

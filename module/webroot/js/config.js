@@ -35,7 +35,7 @@ const RANGE = {
   RADIO_TIMEOUT: [5, 900],
   POST_DELAY: [0, 300],
   EARLY_TIMEOUT: [1, 9],
-  EARLY_BUDGET: [1, 9],
+  EARLY_BUDGET: [1, 8],
   STANDARD_TIMEOUT: [1, 3600],
   POST_TIMEOUT: [1, 3600],
   RETRY_DELAY: [0, 60],
@@ -70,7 +70,7 @@ const STAGES = [
     icon: 'bolt',
     title: 'Super early boot',
     sub: 'Before Android starts. Blocks boot, so keep it quick.',
-    long: 'Runs before Android starts (post-fs-data). The root manager stops this stage after 10 seconds, so the whole stage gets a short time budget.',
+    long: 'Runs before Android starts (post-fs-data). KernelSU and APatch stop this stage after 10 seconds, so the whole stage gets a short time budget.',
   },
   {
     id: 'standard',

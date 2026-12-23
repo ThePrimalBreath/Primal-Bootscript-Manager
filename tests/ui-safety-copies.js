@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const root = path.join(__dirname, '..', 'dist', 'stage');
-const T = path.join(os.tmpdir(), 'pbsm-test-' + path.basename(__filename, '.js'));
+const T = path.join(os.tmpdir(), 'pbsm-test-' + path.basename(__filename, '.js')).replace(/\\/g, '/');
 fs.rmSync(T, { recursive: true, force: true });
 fs.mkdirSync(T + '/mod', { recursive: true });
 execFileSync('cp', ['-r', root + '/.', T + '/mod/']);

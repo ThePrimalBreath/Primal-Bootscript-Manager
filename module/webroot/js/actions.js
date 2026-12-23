@@ -28,17 +28,17 @@ const actions = {
   'snap-restore': (el) => snapRestore(el.dataset.n),
   'trash-delete': async (el) => {
     if (!(await confirmDialog('Delete forever?', 'This copy cannot be brought back.', 'Delete', true))) return;
-    await bsr(['trash', 'delete', el.dataset.id]);
+    const ok = await did('delete it', ['trash', 'delete', el.dataset.id]);
     await loadTrash();
     renderSettings();
-    toast('Deleted');
+    if (ok) toast('Deleted');
   },
   'trash-empty': async () => {
     if (!(await confirmDialog('Empty the trash?', 'Every copy in it is deleted for good.', 'Empty', true))) return;
-    await bsr(['trash', 'empty']);
+    const ok = await did('empty the trash', ['trash', 'empty']);
     await loadTrash();
     renderSettings();
-    toast('Trash emptied');
+    if (ok) toast('Trash emptied');
   },
   recheck: async (el) => {
     el.disabled = true;
@@ -56,23 +56,23 @@ const actions = {
     refreshOptions();
   },
   'guard-reenable': async () => {
-    await bsr(['guard', 'reenable']);
-    await bsr(['guard', 'clear']);
+    const ok =
+      (await did('switch them back on', ['guard', 'reenable'])) && (await did('reset the guard', ['guard', 'clear']));
     await loadHome();
     if (cur().view === 'settings') {
       await loadSettings();
       renderSettings();
     } else renderHome(true);
-    toast('Scripts switched back on');
+    if (ok) toast('Scripts switched back on');
   },
   'guard-dismiss': async () => {
-    await bsr(['guard', 'clear']);
+    const ok = await did('reset the guard', ['guard', 'clear']);
     await loadHome();
     if (cur().view === 'settings') {
       await loadSettings();
       renderSettings();
     } else renderHome(true);
-    toast(S.guard === null && cur().view ? 'Guard dismissed' : 'Guard dismissed');
+    if (ok) toast('Guard dismissed');
   },
   stage: async (el) => {
     readEditFields();
@@ -254,7 +254,7 @@ const actions = {
       ))
     )
       return;
-    await bsr(['delete', e.id]);
+    if (!(await did('delete it', ['delete', e.id]))) return;
     toast('Deleted');
     e.dirty = false;
     S.stack.pop();
@@ -305,7 +305,7 @@ const actions = {
   'del-log': async () => {
     const p = cur().params;
     if (!(await confirmDialog('Delete this log?', `${p.name} will be removed.`, 'Delete', true))) return;
-    await bsr(['dellog', p.kind, p.name]);
+    if (!(await did('delete the log', ['dellog', p.kind, p.name]))) return;
     S.logs = null;
     toast('Deleted');
     S.stack.pop();
@@ -327,24 +327,25 @@ const actions = {
     );
   },
   'guard-reset': async () => {
-    await bsr(['guard', 'clear']);
+    const ok = await did('reset the counter', ['guard', 'clear']);
     await loadHome();
     await loadSettings();
     renderSettings();
-    toast('Counter reset');
+    if (ok) toast('Counter reset');
   },
   'warning-reset': async () => {
-    await bsr(['settings', 'ui', 'HIDE_EARLY_WARNING', '0']);
+    if (!(await did('save that', ['settings', 'ui', 'HIDE_EARLY_WARNING', '0']))) return;
     S.hideEarly = false;
     toast("You'll see the early-stage warning again");
   },
   'pat-save': async () => {
-    const a = await bsr(['pat', 'set', 'err', enc($('#pat-err').value)]);
-    const b = await bsr(['pat', 'set', 'ign', enc($('#pat-ign').value)]);
+    // on a mistake the text stays in the box, so it can be corrected
+    if (!(await did('save "Count as errors"', ['pat', 'set', 'err', enc($('#pat-err').value)]))) return;
+    if (!(await did('save "Ignore lines matching"', ['pat', 'set', 'ign', enc($('#pat-ign').value)]))) return;
     S.patterns = null;
     await ensurePatterns(true);
     S.logs = null;
-    toast(a.ok && b.ok ? 'Patterns saved' : 'Could not save the patterns');
+    toast('Patterns saved');
   },
   'pat-reset': async () => {
     if (
@@ -355,7 +356,7 @@ const actions = {
       ))
     )
       return;
-    await bsr(['pat', 'reset']);
+    if (!(await did('reset the patterns', ['pat', 'reset']))) return;
     S.patterns = null;
     await ensurePatterns(true);
     $('#pat-err').value = S.patterns.err;
@@ -364,14 +365,14 @@ const actions = {
   },
   'clear-saved': async () => {
     if (await confirmDialog('Clear saved logs?', 'All pasted and saved logs will be deleted.', 'Clear', true)) {
-      await bsr(['clearlogs', 'saved']);
+      if (!(await did('clear the saved logs', ['clearlogs', 'saved']))) return;
       S.logs = null;
       toast('Saved logs cleared');
     }
   },
   'clear-all': async () => {
     if (await confirmDialog('Clear all logs?', 'Boot, script and saved logs will be deleted.', 'Clear all', true)) {
-      await bsr(['clearlogs', 'all']);
+      if (!(await did('clear the logs', ['clearlogs', 'all']))) return;
       S.logs = null;
       toast('All logs cleared');
     }
@@ -402,7 +403,7 @@ const actions = {
       favs = listB64('ACTION_FAV_B64'),
       on = favs.includes(b);
     const nf = (on ? favs.filter((x) => x !== b) : [b, ...favs]).slice(0, 8).join(',');
-    await bsr(['settings', 'str', 'set', 'ACTION_FAV_B64', nf]);
+    if (!(await did('save that', ['settings', 'str', 'set', 'ACTION_FAV_B64', nf]))) return;
     S.settings.ACTION_FAV_B64 = nf;
     S.settings.ACTION_CMD_B64 = S.settings.ACTION_CMD_B64 || '';
     paintAction();
@@ -568,17 +569,17 @@ app.addEventListener('change', (e) => {
   if (t.id === 'g-wc') {
     const v = t.value.replace(/\r/g, '').trim();
     S.settings.WAIT_CUSTOM_B64 = enc(v);
-    bsr(['settings', 'str', 'set', 'WAIT_CUSTOM_B64', enc(v)]).then(() => toast('Saved'));
+    did('save that', ['settings', 'str', 'set', 'WAIT_CUSTOM_B64', enc(v)]).then((ok) => ok && toast('Saved'));
     return;
   }
   if (t.id && t.id.startsWith('set-')) setSetting(t.id.slice(4), t.checked ? 1 : 0);
   if (t.id === 'ui-SHOW_EARLY') {
     S.showEarly = t.checked;
-    bsr(['settings', 'ui', 'SHOW_EARLY', t.checked ? '1' : '0']).then(() => toast('Saved'));
+    did('save that', ['settings', 'ui', 'SHOW_EARLY', t.checked ? '1' : '0']).then((ok) => ok && toast('Saved'));
   }
   if (t.id === 'ui-SHOW_HIDDEN') {
     S.showHidden = t.checked;
-    bsr(['settings', 'ui', 'SHOW_HIDDEN', t.checked ? '1' : '0']).then(() => toast('Saved'));
+    did('save that', ['settings', 'ui', 'SHOW_HIDDEN', t.checked ? '1' : '0']).then((ok) => ok && toast('Saved'));
   } else if (t.dataset && t.dataset.key === 'ACTION_MODE') {
     S.settings.ACTION_MODE = t.value;
     paintAction();

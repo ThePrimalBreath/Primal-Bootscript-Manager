@@ -13,4 +13,5 @@ jobs:
       - run: prettier --check "module/webroot/**/*.{js,css,html}"
       - run: tools/build.sh
       - run: npm install --no-save playwright && npx playwright install --with-deps chromium
+      - run: sh tests/engine.sh
       - run: node tests/run.js

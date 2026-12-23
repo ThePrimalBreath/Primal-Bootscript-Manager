@@ -41,9 +41,9 @@ async function disableAll() {
     true
   );
   if (!ok) return;
-  await bsr(['all', 'disable']);
+  const done = await did('pause your scripts', ['all', 'disable']);
   await loadHome();
-  toast('All scripts are paused');
+  if (done) toast('All scripts are paused');
 }
 async function enableAll() {
   const r = await bsr(['all', 'state']);
@@ -67,9 +67,9 @@ async function enableAll() {
     toast('Everything is already on');
     return;
   }
-  await bsr(['all', 'enable', mode]);
+  const done = await did('switch your scripts on', ['all', 'enable', mode]);
   await loadHome();
-  toast('Scripts are on again');
+  if (done) toast('Scripts are on again');
 }
 
 async function rowMenu(id) {
@@ -111,11 +111,11 @@ async function rowMenu(id) {
     renderHome(true);
     toast(r.out.startsWith('OK') ? 'Duplicated. The copy is switched off.' : 'Could not duplicate it');
   } else if (v === 'toggle') {
-    await bsr(['toggle', id, sc.enabled ? '0' : '1']);
+    await did(sc.enabled ? 'disable it' : 'enable it', ['toggle', id, sc.enabled ? '0' : '1']);
     await loadHome();
     renderHome(true);
   } else if (v === 'del') {
-    await bsr(['delete', id]);
+    if (!(await did('delete it', ['delete', id]))) return;
     await loadTrash();
     const t = S.trash
       .filter((x) => x.kind === 'managed')
@@ -124,10 +124,10 @@ async function rowMenu(id) {
     renderHome(true);
     if (t)
       toastUndo(`Deleted ${sc.name}`, async () => {
-        await bsr(['trash', 'restore', t.id]);
+        const ok = await did('restore it', ['trash', 'restore', t.id]);
         await loadHome();
         renderHome(true);
-        toast('Restored');
+        if (ok) toast('Restored');
       });
     else toast('Deleted');
   }

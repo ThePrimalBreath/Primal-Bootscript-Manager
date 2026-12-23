@@ -572,7 +572,7 @@ async function earlyWarning() {
     body:
       'This stage runs before Android has finished starting. A script that crashes, hangs or changes the wrong thing here can stop your phone from booting.\n\n' +
       'Only put something here if you are absolutely sure you know what you are doing, and make sure you know how to recover (for example from recovery).\n\n' +
-      'Primal Bootscript Manager disables super-early scripts after two failed boots in a row, but that cannot protect against everything.',
+      'The bootloop guard steps in after a few failed boots in a row (two unless you changed it), but it cannot protect against everything.',
     actions: [
       { label: 'Cancel', value: 'cancel' },
       { label: "Don't show again", value: 'never', kind: 'tonal' },
@@ -658,12 +658,26 @@ if (modalRoot)
     }
   });
 
+// Runs the engine's safety check. null = it could not run, so nothing is known about the script.
+async function reviewFindings(body, stage) {
+  if (byteLen(body) > MAX_BODY) return null;
+  const r = await bsr(['review', enc(body), stage], 30000);
+  return /^(OK|ERR\|)/.test(r.out) && !r.out.startsWith('ERR|bad encoding') ? r : null;
+}
+
 // Quick check before Save / Run now. true = go on, false = stay in the editor.
 async function reviewScript(verb, ctx) {
   const e = ctx || S.edit,
     session = new Set();
   for (;;) {
-    const r = await bsr(['review', enc(e.body), e.stage], 30000);
+    const r = await reviewFindings(e.body, e.stage);
+    if (!r)
+      return confirmDialog(
+        'The safety check could not run',
+        'Nothing has looked this script over for dangerous commands. Only go on if you are sure what it does.',
+        `${verb} anyway`,
+        true
+      );
     const bodyLines = e.body.split('\n');
     const fl = lines(r.out)
       .filter((l) => l.startsWith('F|'))
@@ -774,8 +788,8 @@ async function saveScript() {
     if (f) f.focus();
     return false;
   }
-  if (e.body.length > 200000) {
-    toast('That script is too long (200,000 characters max)');
+  if (byteLen(e.body) > MAX_BODY) {
+    toast('That script is too long (90 KB max)');
     return false;
   }
   if (e.stage === 'early' && !e.ack && !S.hideEarly) {
@@ -831,8 +845,7 @@ async function saveScript() {
   e.dirty = false;
   e.reason = e.enabled ? '' : e.reason;
   if (e.ignDirty) {
-    await bsr(['ign', id, e.reviewIgn.join(',')]);
-    e.ignDirty = false;
+    if (await did('save your "don\'t show again" choices', ['ign', id, e.reviewIgn.join(',')])) e.ignDirty = false;
   }
   await loadSig();
   return true;

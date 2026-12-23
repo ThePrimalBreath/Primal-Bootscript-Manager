@@ -1,7 +1,7 @@
 const { chromium } = require('playwright');
 const { execFile, execFileSync } = require('child_process');
 const fs = require('fs');
-const root = require('path').join(__dirname, '..', 'dist', 'stage'); const T = require('path').join(require('os').tmpdir(), 'pbsm-test-' + require('path').basename(__filename, '.js'));
+const root = require('path').join(__dirname, '..', 'dist', 'stage'); const T = require('path').join(require('os').tmpdir(), 'pbsm-test-' + require('path').basename(__filename, '.js')).replace(/\\/g, '/');
 fs.rmSync(T, { recursive: true, force: true }); fs.mkdirSync(T + '/mod', { recursive: true });
 execFileSync('cp', ['-r', root + '/.', T + '/mod/']);
 const env = { ...process.env, BSR_ROOT: T + '/data', BSR_BACKUP_DIR: T + '/bk', BSR_MODDIR: T + '/mod' };

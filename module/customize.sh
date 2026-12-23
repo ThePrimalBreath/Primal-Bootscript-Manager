@@ -16,9 +16,17 @@ _old=""
 # so the same scripts never run twice.
 _oldmod=/data/adb/modules/primal-bootscript
 _moved=0
-if [ -d /data/adb/primal-bootscript ] && [ ! -d /data/adb/primal-bootscript-manager ]; then
-  cp -a /data/adb/primal-bootscript /data/adb/primal-bootscript-manager 2>/dev/null && _moved=1
+_movefail=0
+_od=/data/adb/primal-bootscript
+_nd=/data/adb/primal-bootscript-manager
+# .moved marks data that was already taken over, so it cannot come back after a wipe
+if [ -d "$_od" ] && [ ! -d "$_nd" ] && [ ! -f "$_od/.moved" ]; then
+  rm -rf "$_nd.partial"
+  if cp -a "$_od" "$_nd.partial" 2>/dev/null && mv "$_nd.partial" "$_nd"; then _moved=1; touch "$_od/.moved" 2>/dev/null
+  else rm -rf "$_nd.partial"; _movefail=1; fi
 fi
+# Stop before anything is created: a new data folder would keep the next install from trying again.
+[ "$_movefail" = 0 ] || abort "Could not copy your scripts from the old module (storage full?). Nothing was changed. Free some space and install again."
 _oldgone=0
 if [ -d "$_oldmod" ]; then
   [ -z "$_old" ] && [ -f "$_oldmod/module.prop" ] && _old="$(grep "^version=" "$_oldmod/module.prop" | cut -d= -f2)"
@@ -115,7 +123,7 @@ elif [ -n "$_old" ]; then
 else
   pr "  - Installed $_new"
 fi
-if [ -f /data/adb/primal-bootscript-manager/paused_by_uninstall ]; then
+if [ -f "$_nd/paused_by_uninstall" ] && [ -f "$_nd/skip_all" ]; then
   pr "  - Your scripts are PAUSED (left over from an"
   pr "    uninstall). Open the WebUI, tap Enable all."
 fi

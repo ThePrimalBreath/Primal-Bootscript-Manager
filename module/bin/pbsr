@@ -29,6 +29,7 @@ BOOTLOG="$LOGS/boot.log"
 TRACE="$LOGS/trace.log"
 BACKUP_DIR="${BSR_BACKUP_DIR:-/sdcard/Backups/PrimalBootscriptManager}"
 STAGE_DEADLINE=0
+TK= # set per background script: keeps their temp files apart ($$ is the same in all of them)
 
 # ---------------------------------------------------------------- basics
 
@@ -58,6 +59,18 @@ runs_bump() {
 
 b64enc() { base64 | tr -d '\n'; }
 b64dec() { base64 -d 2>/dev/null; }
+# Script-sized text never goes through a command argument: printf is an external program on
+# some phones and Linux caps one argument at 128 KB. Here-documents have no such limit.
+unb64() { # base64 text -> stdout
+  b64dec <<EOF
+$1
+EOF
+}
+one_nl() { # file -> its text ending in exactly one line break
+  cat <<EOF
+$(cat "$1")
+EOF
+}
 
 trim() { printf '%s' "$1" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//'; }
 
@@ -70,7 +83,7 @@ valid_file() {
   case "$1" in ''|*[!A-Za-z0-9._-]*|.*|*..*) return 1 ;; esac
   [ "${#1}" -le 120 ]
 }
-is_num() { case "$1" in ''|*[!0-9]*) return 1 ;; esac; [ "${#1}" -le 7 ]; }
+is_num() { case "$1" in ''|*[!0-9]*|0?*) return 1 ;; esac; [ "${#1}" -le 7 ]; }
 is_epoch() { case "$1" in ''|*[!0-9]*) return 1 ;; esac; [ "${#1}" -le 12 ]; }
 is_b64() { case "$1" in *[!A-Za-z0-9+/=]*) return 1 ;; esac; return 0; }
 
@@ -105,9 +118,20 @@ kv_get() { # file key -> first value (pure shell: no forks)
 }
 kv_set() { # file key value
   _kf="$1"; _kk="$2"; _kv="$3"
-  { [ -f "$_kf" ] && grep -v "^$_kk=" "$_kf"; printf '%s=%s\n' "$_kk" "$_kv"; } > "$_kf.tmp" 2>/dev/null
-  mv -f "$_kf.tmp" "$_kf"
+  # one writer at a time; a lock left behind by a killed process is ignored after 3 s
+  _kt=0
+  while ! mkdir "$_kf.lock" 2>/dev/null; do
+    [ -d "$_kf.lock" ] && [ "$_kt" -lt 3 ] || break
+    sleep 1; _kt=$((_kt + 1))
+  done
+  { [ -f "$_kf" ] && grep -v "^$_kk=" "$_kf"; printf '%s=%s\n' "$_kk" "$_kv"; } > "$_kf.tmp.$$" 2>/dev/null \
+    && mv -f "$_kf.tmp.$$" "$_kf" 2>/dev/null
+  _kr=$?
+  [ "$_kr" = 0 ] || rm -f "$_kf.tmp.$$" 2>/dev/null
+  rmdir "$_kf.lock" 2>/dev/null
+  return "$_kr"
 }
+NOSPACE="could not write to storage (full or read-only?)"
 
 # ---------------------------------------------------------------- settings
 # Every setting is a whole number. Switches are 0/1, choices are small numbers.
@@ -146,7 +170,7 @@ range_for() { # key -> "min max"
     NOTIFY) echo "0 2" ;;           POST_WAIT) echo "0 2" ;;
     BOOT_TIMEOUT) echo "30 1800" ;; RADIO_TIMEOUT) echo "5 900" ;;
     POST_DELAY) echo "0 300" ;;     EARLY_TIMEOUT) echo "1 9" ;;
-    EARLY_BUDGET) echo "1 9" ;;    STANDARD_TIMEOUT) echo "1 3600" ;;
+    EARLY_BUDGET) echo "1 8" ;;    STANDARD_TIMEOUT) echo "1 3600" ;;
     POST_TIMEOUT) echo "1 3600" ;;  RETRY_DELAY) echo "0 60" ;;
     LOG_MAX_KB) echo "64 10240" ;;  LOG_KEEP_BOOTS) echo "0 100" ;;
     LOG_KEEP_DAYS) echo "0 365" ;;  LOG_SAVED_MAX) echo "0 500" ;;
@@ -197,6 +221,8 @@ EOF
 }
 
 init_dirs() {
+  # a rollback that was cut off half way: put the scripts back
+  [ ! -d "$SCRIPTS" ] && [ -d "$BSR_ROOT/.restore/replaced" ] && mv "$BSR_ROOT/.restore/replaced" "$SCRIPTS" 2>/dev/null
   mkdir -p "$SCRIPTS" "$STATE" "$SAVED" "$BOOTS" 2>/dev/null
   [ -f "$ERRPAT_F" ] || default_err_patterns > "$ERRPAT_F"
   [ -f "$IGNPAT_F" ] || default_ign_patterns > "$IGNPAT_F"
@@ -266,8 +292,10 @@ write_conf() { # id   (writes the conf globals as they are now)
   printf 'NAME_B64=%s\nSTAGE=%s\nPRIORITY=%s\nENABLED=%s\nCREATED=%s\nREASON=%s\nTIMEOUT=%s\nRETRIES=%s\nBG=%s\nCHECK=%s\nVERIFY_B64=%s\nEXPECT_B64=%s\nWAIT_MASK=%s\nWAIT_CUSTOM_B64=%s\nWAIT_LIMIT=%s\nWAIT_FAIL=%s\nDELAY=%s\nREQUIRE_PREV=%s\nSTOP_ON_FAIL=%s\nREVIEW_IGN=%s\nNOSIGN=%s\n%s' \
     "$NAME_B64" "$STAGE" "$PRIORITY" "$ENABLED" "$CREATED" "$REASON" "$TIMEOUT" "$RETRIES" "$BG" "$CHECK" "$VERIFY_B64" "$EXPECT_B64" \
     "${WAIT_MASK:-0}" "$WAIT_CUSTOM_B64" "${WAIT_LIMIT:-0}" "${WAIT_FAIL:-0}" "${DELAY:-0}" "${REQUIRE_PREV:-0}" "${STOP_ON_FAIL:-0}" "$REVIEW_IGN" "${NOSIGN:-0}" "${LEGACY:+LEGACY=1
-}" > "$_f.tmp" \
-    && mv -f "$_f.tmp" "$_f"
+}" > "$_f.tmp.$$" 2>/dev/null \
+    && mv -f "$_f.tmp.$$" "$_f" 2>/dev/null && return 0
+  rm -f "$_f.tmp.$$" 2>/dev/null
+  return 1
 }
 
 # state: STATE EXIT START END OK FAIL TOTAL DETAIL_B64 ATTEMPTS
@@ -327,11 +355,17 @@ script_name() { # id
 
 # ---------------------------------------------------------- error scan
 
-pat_clean() { tr -d '\r' < "$1" | grep -Ev '^[[:space:]]*(#|$)' > "$2" 2>/dev/null; }
+pat_ok() { echo | grep -Ei -e "$1" >/dev/null 2>&1; [ $? -le 1 ]; }
+pat_clean() {
+  tr -d '\r' < "$1" | grep -Ev '^[[:space:]]*(#|$)' > "$2" 2>/dev/null
+  echo | grep -Ei -f "$2" >/dev/null 2>&1; [ $? -le 1 ] && return 0
+  while IFS= read -r _pl; do pat_ok "$_pl" && printf '%s\n' "$_pl"; done < "$2" > "$2.ok"
+  mv -f "$2.ok" "$2"
+}
 
 # stdin -> lines that count as errors
 err_filter() {
-  _pe="$STATE/.pe.$$"; _pi="$STATE/.pi.$$"
+  _pe="$STATE/.pe.$$$TK"; _pi="$STATE/.pi.$$$TK"
   pat_clean "$ERRPAT_F" "$_pe"; pat_clean "$IGNPAT_F" "$_pi"
   if [ -s "$_pe" ]; then
     if [ -s "$_pi" ]; then grep -Ei -f "$_pe" | grep -Eiv -f "$_pi"
@@ -381,7 +415,26 @@ val_match() { # expected actual
 # Looks at the simple, one-command-per-line statements in a script and reads
 # the result back. Prints OK|text or FAIL|text per check. Lines it cannot
 # understand (or marked with "# nocheck") are left out, never counted as failures.
+# Only the last write to each setting, prop or file counts, and commands inside if/for/while/
+# case/function blocks are left out: they may not have run.
+rb() { printf '%s\t%s\n' "$_rk" "$1"; }
+flip() { sed '1!G;h;$!d'; }
 readback() {
+  readback_all "$1" | flip | {
+    _seen='
+'
+    while IFS='	' read -r _rk _rr; do
+      case "$_seen" in *"
+$_rk
+"*) continue ;; esac
+      _seen="$_seen$_rk
+"
+      printf '%s\n' "$_rr"
+    done
+  } | flip
+}
+readback_all() {
+  _dep=0
   { cat "$1"; echo; } | sed -e '/nocheck/d' -e '/^[[:space:]]*#/d' | while IFS= read -r _raw; do
     _l=$(printf '%s' "$_raw" | sed \
       -e 's/[[:space:]]#.*$//' \
@@ -390,6 +443,12 @@ readback() {
       -e 's/[[:space:]]*2>&1//g' \
       -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
     [ -n "$_l" ] || continue
+    case "$_l" in
+      'if '*|'while '*|'until '*|'for '*|'case '*|'{'|*'() {'|*'(){')
+        case "$_l" in *[\;\ ]fi|*[\;\ ]done|*[\;\ ]esac) ;; *) _dep=$((_dep + 1)) ;; esac; continue ;;
+      fi|fi[\;\ ]*|done|done[\;\ ]*|esac|esac[\;\ ]*|'}'|'}'[\;\ ]*) [ "$_dep" -gt 0 ] && _dep=$((_dep - 1)); continue ;;
+    esac
+    [ "$_dep" = 0 ] || continue
     case "$_l" in *'&&'*|*'||'*|*';'*|*'|'*|*'`'*|*'$('*|*'&') continue ;; esac
     set -f
     set -- $_l
@@ -397,23 +456,27 @@ readback() {
     case "$_cmd" in
       settings)
         [ "$2" = put ] && [ $# -ge 5 ] || continue
-        _ns=$3; _key=$4; shift 4; _exp=$(unq "$*")
+        case "$3" in -*) continue ;; esac
+        # an unquoted value is one word; what follows is a tag or "default"
+        _ns=$3; _key=$4; shift 4
+        case "$1" in \"*|"'"*) _exp=$(unq "$*") ;; *) _exp=$1 ;; esac
+        _rk="settings $_ns $_key"
         [ -n "$_exp" ] || continue
         case "$_ns$_key$_exp" in *'$'*) continue ;; esac
         _act=$(settings get "$_ns" "$_key" 2>/dev/null) || continue
-        if [ "$_act" = "$_exp" ]; then echo "OK|settings $_ns $_key is $_exp"
-        else echo "FAIL|settings $_ns $_key is '$_act', expected '$_exp'"; fi
+        if [ "$_act" = "$_exp" ]; then rb "OK|settings $_ns $_key is $_exp"
+        else rb "FAIL|settings $_ns $_key is '$_act', expected '$_exp'"; fi
         ;;
       setprop|resetprop)
         shift
         while [ $# -gt 0 ]; do case "$1" in -*) shift ;; *) break ;; esac; done
         [ $# -ge 2 ] || continue
-        _p=$1; shift; _exp=$(unq "$*")
+        _p=$1; shift; _exp=$(unq "$*"); _rk="prop $_p"
         [ -n "$_exp" ] || continue
         case "$_p$_exp" in *'$'*) continue ;; esac
         _act=$(getprop "$_p" 2>/dev/null)
-        if [ "$_act" = "$_exp" ]; then echo "OK|prop $_p is $_exp"
-        else echo "FAIL|prop $_p is '$_act', expected '$_exp'"; fi
+        if [ "$_act" = "$_exp" ]; then rb "OK|prop $_p is $_exp"
+        else rb "FAIL|prop $_p is '$_act', expected '$_exp'"; fi
         ;;
       echo)
         case "$_l" in *'>>'*) continue ;; esac
@@ -427,15 +490,15 @@ readback() {
             *) break ;;
           esac
         done
-        _exp=$(unq "$_left")
+        _exp=$(unq "$_left"); _rk="file $_path"
         [ -n "$_exp" ] || continue
         case "$_path$_exp" in *'$'*) continue ;; esac
         case "$_path" in *' '*) continue ;; esac
         case "$_path" in /dev/null|/dev/*) continue ;; /*) ;; *) continue ;; esac
         [ -r "$_path" ] || continue
         _act=$(safe_cat "$_path") || continue
-        if val_match "$_exp" "$_act"; then echo "OK|$_path is $_exp"
-        else echo "FAIL|$_path reads '$_act', expected '$_exp'"; fi
+        if val_match "$_exp" "$_act"; then rb "OK|$_path is $_exp"
+        else rb "FAIL|$_path reads '$_act', expected '$_exp'"; fi
         ;;
       sysctl)
         shift; _arg=
@@ -443,11 +506,11 @@ readback() {
         case "$_arg" in *=*) ;; *) continue ;; esac
         _k=${_arg%%=*}; _exp=$(unq "${_arg#*=}")
         [ -n "$_exp" ] || continue
-        _path=/proc/sys/$(printf '%s' "$_k" | tr . /)
+        _path=/proc/sys/$(printf '%s' "$_k" | tr . /); _rk="file $_path"
         [ -r "$_path" ] || continue
         _act=$(safe_cat "$_path") || continue
-        if val_match "$_exp" "$_act"; then echo "OK|sysctl $_k is $_exp"
-        else echo "FAIL|sysctl $_k is '$_act', expected '$_exp'"; fi
+        if val_match "$_exp" "$_act"; then rb "OK|sysctl $_k is $_exp"
+        else rb "FAIL|sysctl $_k is '$_act', expected '$_exp'"; fi
         ;;
       pm)
         shift; _sub=$1
@@ -458,25 +521,26 @@ readback() {
           shift
         done
         [ -n "$_pkg" ] || continue
+        _rk="pkg $_pkg"
         _lst=$(pm list packages -d 2>/dev/null) || continue
         if printf '%s\n' "$_lst" | grep -Fxq -e "package:$_pkg"; then _dis=1; else _dis=0; fi
         if [ "$_sub" = enable ]; then _want=0; else _want=1; fi
         if [ "$_dis" = "$_want" ]; then
-          [ "$_want" = 1 ] && echo "OK|$_pkg is disabled" || echo "OK|$_pkg is enabled"
+          [ "$_want" = 1 ] && rb "OK|$_pkg is disabled" || rb "OK|$_pkg is enabled"
         else
-          [ "$_want" = 1 ] && echo "FAIL|$_pkg is still enabled" || echo "FAIL|$_pkg is still disabled"
+          [ "$_want" = 1 ] && rb "FAIL|$_pkg is still enabled" || rb "FAIL|$_pkg is still disabled"
         fi
         ;;
       chmod)
         [ $# -eq 3 ] || continue
-        _mode=$2; _path=$(unq "$3")
+        _mode=$2; _path=$(unq "$3"); _rk="mode $_path"
         case "$_mode" in [0-7][0-7][0-7]|[0-7][0-7][0-7][0-7]) ;; *) continue ;; esac
         case "$_path" in *'$'*) continue ;; esac
         [ -e "$_path" ] || continue
         _act=$(stat -c %a "$_path" 2>/dev/null) || continue
         _en=$(printf '%s' "$_mode" | sed 's/^0*//'); _an=$(printf '%s' "$_act" | sed 's/^0*//')
-        if [ "$_en" = "$_an" ]; then echo "OK|$_path mode is $_mode"
-        else echo "FAIL|$_path mode is $_act, expected $_mode"; fi
+        if [ "$_en" = "$_an" ]; then rb "OK|$_path mode is $_mode"
+        else rb "FAIL|$_path mode is $_act, expected $_mode"; fi
         ;;
     esac
   done
@@ -512,6 +576,8 @@ stop_tree() {
 # Runs `sh file` appending its output to the log. Returns its exit code, or 124
 # when the time limit stopped it. Needs no `timeout` binary and cleans up child
 # processes that the script started.
+# A script that writes more than RUN_LOG_MAX of output is stopped too, so it cannot fill the phone.
+RUN_LOG_MAX=${BSR_RUN_LOG_MAX:-33554432}
 run_limited() {
   _rl_lim=$1; _rl_f=$2; _rl_log=$3
   _rl_sh=; [ "$_r_sf" = 1 ] && _rl_sh=-e
@@ -519,16 +585,28 @@ run_limited() {
   _rl_pid=$!
   _rl_wd=
   if [ "$_rl_lim" -gt 0 ] 2>/dev/null; then
-    ( sleep "$_rl_lim"
+    ( _tk=0; _sz0=$(stat -c %s "$_rl_log" 2>/dev/null); is_epoch "$_sz0" || _sz0=0
+      while [ "$_tk" -lt "$_rl_lim" ]; do
+        _st=5; [ "$_tk" -lt 30 ] && _st=1; [ $((_tk + _st)) -gt "$_rl_lim" ] && _st=$((_rl_lim - _tk))
+        sleep "$_st"; _tk=$((_tk + _st))
+        _sz=$(stat -c %s "$_rl_log" 2>/dev/null); is_epoch "$_sz" || continue
+        if [ $((_sz - _sz0)) -gt "$RUN_LOG_MAX" ]; then : > "$STATE/.big.$_rl_pid"; break; fi
+      done
       if kill -0 "$_rl_pid" 2>/dev/null; then : > "$STATE/.to.$_rl_pid"; stop_tree "$_rl_pid"; fi ) > /dev/null 2>&1 &
     _rl_wd=$!
   fi
   { wait "$_rl_pid"; } 2>/dev/null; _rl_rc=$?
   if [ -f "$STATE/.to.$_rl_pid" ]; then
     rm -f "$STATE/.to.$_rl_pid"
+    if [ -f "$STATE/.big.$_rl_pid" ]; then
+      trim_file "$_rl_log" "$(get_setting LOG_MAX_KB)"
+      echo "[pbsr] stopped: it wrote more than $((RUN_LOG_MAX / 1048576)) MB of output" >> "$_rl_log"
+    fi
+    rm -f "$STATE/.big.$_rl_pid"
     [ -n "$_rl_wd" ] && { wait "$_rl_wd"; } 2>/dev/null
     return 124
   fi
+  rm -f "$STATE/.big.$_rl_pid"
   if [ -n "$_rl_wd" ]; then
     _rl_l=$(tree_pids "$_rl_wd"); kill $_rl_l 2>/dev/null; { wait "$_rl_wd"; } 2>/dev/null
   fi
@@ -552,11 +630,11 @@ verify_match() { # expected actual
 }
 run_verify() {
   V_OK=0; V_MSG=
-  _vf="$STATE/.v.$$.sh"; _vo="$STATE/.v.$$.out"
+  _vf="$STATE/.v.$$$TK.sh"; _vo="$STATE/.v.$$$TK.out"
   printf '%s' "$1" | b64dec > "$_vf"; : > "$_vo"
   if [ ! -s "$_vf" ]; then V_MSG="No verify command is set"; rm -f "$_vf" "$_vo"; return 0; fi
   BSR_STAGE=verify; BSR_ID=
-  run_limited 10 "$_vf" "$_vo"; _vrc=$?
+  _osf=$_r_sf; _r_sf=0; run_limited 10 "$_vf" "$_vo"; _vrc=$?; _r_sf=$_osf
   _got=$(trim "$(head -n 20 "$_vo" 2>/dev/null)")
   _exp=$(trim "$(printf '%s' "$2" | b64dec)")
   rm -f "$_vf" "$_vo"
@@ -602,7 +680,7 @@ evaluate() { # id [final]
   if [ -z "$_en" ]; then
     _pidf="$STATE/$_id.pid"
     if [ -f "$_pidf" ] && kill -0 "$(cat "$_pidf" 2>/dev/null)" 2>/dev/null; then
-      state_write "$_id" running "" "$_st" "" 0 0 0 "Running in the background" "$_at"
+      state_write "$_id" running "" "$_st" "" 0 0 0 "Still running" "$_at"
     else
       state_write "$_id" error "" "$_st" "" 0 0 0 "Did not finish (stopped by the system, a time limit or a reboot)" "$_at"
     fi
@@ -656,7 +734,7 @@ evaluate() { # id [final]
     return 0
   fi
 
-  _chk="$STATE/.chk.$$"; : > "$_chk"
+  _chk="$STATE/.chk.$$$TK"; : > "$_chk"
   [ -f "$_sf" ] && readback "$_sf" > "$_chk" 2>/dev/null
   _ok=$(grep -c '^OK|' "$_chk"); _fail=$(grep -c '^FAIL|' "$_chk")
   _ff=$(grep -m1 '^FAIL|' "$_chk" | cut -d'|' -f2-)
@@ -681,7 +759,7 @@ evaluate_all() { # final check of every script
 
 # sets SUM_TOTAL SUM_OK SUM_WARN SUM_ERR SUM_SKIP SUM_ERR_NAMES
 summarize() {
-  SUM_TOTAL=0; SUM_OK=0; SUM_WARN=0; SUM_ERR=0; SUM_SKIP=0; SUM_ERR_NAMES=
+  SUM_TOTAL=0; SUM_OK=0; SUM_WARN=0; SUM_ERR=0; SUM_SKIP=0; SUM_RUN=0; SUM_ERR_NAMES=
   for _i in $(all_ids); do
     load_conf "$SCRIPTS/$_i.conf" || continue
     [ "$ENABLED" = 1 ] || continue
@@ -689,7 +767,8 @@ summarize() {
     load_state "$STATE/$_i.state" || { SUM_TOTAL=$((SUM_TOTAL + 1)); SUM_WARN=$((SUM_WARN + 1)); continue; }
     SUM_TOTAL=$((SUM_TOTAL + 1))
     case "$S_STATE" in
-      ok|running) SUM_OK=$((SUM_OK + 1)) ;;
+      ok) SUM_OK=$((SUM_OK + 1)) ;;
+      running) SUM_RUN=$((SUM_RUN + 1)) ;;
       error) SUM_ERR=$((SUM_ERR + 1)); SUM_ERR_NAMES="${SUM_ERR_NAMES:+$SUM_ERR_NAMES, }$_nm" ;;
       skipped) SUM_SKIP=$((SUM_SKIP + 1)) ;;
       *) SUM_WARN=$((SUM_WARN + 1)) ;;
@@ -704,6 +783,7 @@ summary_text() {
   fi
   _t="$SUM_OK of $SUM_TOTAL scripts OK"
   [ "$SUM_ERR" -gt 0 ] && _t="$_t, $SUM_ERR failed: $SUM_ERR_NAMES"
+  [ "$SUM_RUN" -gt 0 ] && _t="$_t, $SUM_RUN still running or waiting"
   [ "$SUM_WARN" -gt 0 ] && _t="$_t, $SUM_WARN unverified"
   [ "$SUM_SKIP" -gt 0 ] && _t="$_t, $SUM_SKIP skipped"
   echo "$_t"
@@ -769,6 +849,10 @@ run_attempts() {
   while :; do
     _try=$((_try + 1))
     [ "$_try" -gt 1 ] && echo "=== PBSR retry $_try $(ts) ===" >> "$_rlf"
+    if [ "$_rs" = early ] && [ "$STAGE_DEADLINE" -gt 0 ] && [ "$_rforce" != force ]; then
+      _rem=$((STAGE_DEADLINE - $(uptime_s))); [ "$_rem" -ge 1 ] || _rem=1
+      [ "$_lim" -gt "$_rem" ] && _lim=$_rem
+    fi
     run_limited "$_lim" "$_rsf" "$_rlf"; _rc=$?
     case "$_rc" in
       0) break ;;
@@ -831,13 +915,17 @@ run_one() {
   blog "[$_rs] running $_rid"
   if [ "$_r_bg" = 1 ] && [ "$_force" != force ]; then
     rm -f "$STATE/$_rid.pid"
-    ( run_attempts; rm -f "$STATE/$_rid.pid"; [ -f "$STATE/final_done" ] && evaluate "$_rid" final ) > /dev/null 2>&1 &
-    echo $! > "$STATE/$_rid.pid"
+    # written before the start: a quick script could finish first and have its result overwritten
     _bgd="Running in the background"; [ "$_r_dl" -gt 0 ] && _bgd="Waiting: starts ${_r_dl} min after boot"
     state_write "$_rid" running "" "$_t0" "" 0 0 0 "$_bgd"
+    ( TK=".$_rid"; run_attempts; rm -f "$STATE/$_rid.pid"; [ -f "$STATE/final_done" ] && evaluate "$_rid" final ) > /dev/null 2>&1 &
+    echo $! > "$STATE/$_rid.pid"
     blog "[$_rs] $_rid started in the background"
   else
+    # the post stage can finish while a long standard script is still going: this shows it is alive
+    [ "$_force" = force ] || echo $$ > "$STATE/$_rid.pid"
     run_attempts
+    [ "$_force" = force ] || rm -f "$STATE/$_rid.pid"
   fi
   trace "run $_rid stage=$_rs returned"
   rm -f "$STATE/current"
@@ -848,14 +936,20 @@ stage_blocked() {
   BLOCK_MSG=
   if [ -f "$STATE/skip_boot" ]; then BLOCK_MSG="Skipped: you chose Reboot with scripts paused (this boot only)"; return 0; fi
   if [ -f "$SKIP_F" ]; then BLOCK_MSG="Skipped: all scripts are paused (Disable all, or the skip_all file in $BSR_ROOT)"; return 0; fi
-  [ -f "$STATE/guard_tripped" ] || return 1
   [ "$(get_setting GUARD)" = 1 ] || return 1
+  if [ "$1" != post ] && ! guard_can_count; then BLOCK_MSG="Skipped: the bootloop guard cannot save its counter (storage full or read-only?)"; return 0; fi
+  [ -f "$STATE/guard_tripped" ] || return 1
   [ "$(kv_get "$STATE/guard_tripped" ACTION)" = 0 ] || return 1
   _gs=$(kv_get "$STATE/guard_tripped" SCOPE)
   case "$1:$_gs" in
     early:*|standard:1|standard:2|post:2) BLOCK_MSG="Skipped: safe mode (the bootloop guard tripped)"; return 0 ;;
   esac
   return 1
+}
+
+# Without a working counter a bad script could loop for ever.
+guard_can_count() {
+  { echo 1 > "$STATE/.gw" && [ "$(cat "$STATE/.gw")" = 1 ] && [ -f "$STATE/attempts" ] && [ -w "$STATE/attempts" ]; } 2>/dev/null
 }
 
 run_stage() {
@@ -871,7 +965,10 @@ run_stage() {
     return 0
   fi
   STAGE_DEADLINE=0
-  if [ "$1" = early ]; then STAGE_DEADLINE=$(( $(uptime_s) + $(get_setting EARLY_BUDGET) )); fi
+  if [ "$1" = early ]; then # counted from the start of the hook: the root manager's own limit is too
+    _eb=$(get_setting EARLY_BUDGET); [ "$_eb" -le 8 ] || _eb=8
+    STAGE_DEADLINE=$(( ${HOOK_T0:-$(uptime_s)} + _eb ))
+  fi
   _prevsid=
   for _sid in $(ids_for_stage "$1"); do run_one "$1" "$_sid" "" "$_prevsid"; _prevsid=$_sid; done
   STAGE_DEADLINE=0
@@ -934,8 +1031,8 @@ cond_ready() {
 # custom_ready <b64 command>: the user's own check, must exit 0 within 10 s
 custom_ready() {
   [ -n "$1" ] || return 0
-  _cf="$STATE/.wc.$$"; printf '%s' "$1" | b64dec > "$_cf" 2>/dev/null
-  run_limited 10 "$_cf" /dev/null; _cr=$?
+  _cf="$STATE/.wc.$$$TK"; printf '%s' "$1" | b64dec > "$_cf" 2>/dev/null
+  _osf=$_r_sf; _r_sf=0; run_limited 10 "$_cf" /dev/null; _cr=$?; _r_sf=$_osf
   rm -f "$_cf"; return "$_cr"
 }
 # wait_conds <mask> <custom_b64> <custom2_b64> <limit_s> <who>   -> 0 ready, 1 timed out (WAIT_MISSING lists what was not ready)
@@ -998,13 +1095,13 @@ pre_run() {
   fi
   return 0
 }
-# Wait (at most 10 min) for a previous background script to finish.
+# Wait for a previous background script to finish (it can have a delay of up to 24 hours).
 prev_wait() {
   _pw=0
-  while [ "$_pw" -lt 600 ]; do
+  while [ "$_pw" -lt 90000 ]; do
     _pp=$(cat "$STATE/$1.pid" 2>/dev/null)
     [ -n "$_pp" ] && kill -0 "$_pp" 2>/dev/null || break
-    sleep 2; _pw=$((_pw + 2))
+    sleep 5; _pw=$((_pw + 5))
   done
 }
 prev_ok() { # previous script finished fine: exit 0 and not in an error/disabled/skipped state
@@ -1104,13 +1201,18 @@ reset_states() {
   rm -f "$STATE"/*.runs 2>/dev/null
   # state/current is kept on purpose: the guard reads it to name the suspect.
   rm -f "$STATE/final_done" "$STATE"/.to.* 2>/dev/null
-  rmdir "$STATE/post.lock" 2>/dev/null
+  rm -f "$STATE"/.big.* "$STATE"/.sg.* 2>/dev/null
+  rmdir "$STATE/post.lock" "$SETTINGS_F.lock" "$UI_F.lock" "$STATE/boot.conf.lock" 2>/dev/null
 }
 
 # ---------------------------------------------------------- bootloop guard
 # attempts = boots in a row that never reached sys.boot_completed. It is raised
 # before any script runs (so a hard kill cannot lose the count) and reset when
 # boot completes. At GUARD_THRESHOLD the guard trips (see GUARD_SCOPE/ACTION above).
+# If it already tripped by switching scripts off and boots still fail, the next trip is safe mode.
+# post_attempts = boots in a row that went down while the post-boot scripts ran, or within
+# POST_SETTLE seconds after. Those boots did complete, so attempts alone would miss them.
+POST_SETTLE=${BSR_POST_SETTLE:-30}
 
 scope_stages() { # -> stages covered by GUARD_SCOPE
   case "$(get_setting GUARD_SCOPE)" in
@@ -1122,6 +1224,7 @@ scope_stages() { # -> stages covered by GUARD_SCOPE
 
 guard_trip() { # attempts
   _scope=$(get_setting GUARD_SCOPE); _action=$(get_setting GUARD_ACTION)
+  [ -f "$STATE/guard_tripped" ] && _action=0
   _suspect=$(cat "$STATE/current" 2>/dev/null); valid_id "$_suspect" || _suspect=
   _eff=$_action
   [ "$_action" = 1 ] && [ -z "$_suspect" ] && _eff=0       # nobody to blame: fall back to safe mode
@@ -1168,7 +1271,10 @@ run_post_stage() {
   _pd=$(get_setting POST_DELAY); [ "$_pd" -gt 0 ] && sleep "$_pd"
   wait_post_condition
   fix_clock
+  _pa=$(cat "$STATE/post_attempts" 2>/dev/null); is_num "$_pa" || _pa=0
+  if [ "$(get_setting GUARD_SCOPE)" = 2 ] && ! stage_blocked post; then echo $((_pa + 1)) > "$STATE/post_attempts"; sync; fi
   run_stage post
+  ( sleep "$POST_SETTLE"; echo 0 > "$STATE/post_attempts" ) > /dev/null 2>&1 &
   finish_boot
 }
 
@@ -1184,34 +1290,55 @@ finish_boot() {
   blog "[service] finished"
 }
 
+# Everything that happens once per boot. Normally the early hook does it; KernelSU's late-load
+# mode never calls that hook, so the later ones check whether it still has to be done.
+boot_id() { cat /proc/sys/kernel/random/boot_id 2>/dev/null; }
+new_boot() {
+  archive_logs
+  reset_states
+  rm -f "$STATE/skip_boot"
+  if [ -f "$BSR_ROOT/skip_once" ]; then rm -f "$BSR_ROOT/skip_once"; : > "$STATE/skip_boot"; blog "[early] this boot was started with scripts paused (one time)"; fi
+  trace "new boot, logs archived"
+  _att=$(cat "$STATE/attempts" 2>/dev/null)
+  is_num "$_att" || _att=0
+  echo $((_att + 1)) > "$STATE/attempts"
+  _bst=; clock_ok && _bst=$(( $(now) - $(uptime_s) ))
+  printf 'BOOTID=%s\nBOOT_START=%s\n' "$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)" "$_bst" > "$STATE/boot.conf"
+  _re=$(root_env_live); [ -n "$_re" ] && echo "$_re" > "$BSR_ROOT/env.conf"
+  blog "== boot start (Primal Bootscript Manager $BSR_VERSION on $(root_env)) =="
+  clock_ok || blog "[clock] not set yet, so early log lines show seconds since boot (boot+Ns); real times follow once Android sets the clock"
+  _pa=$(cat "$STATE/post_attempts" 2>/dev/null); is_num "$_pa" || _pa=0
+  [ "$(get_setting GUARD_SCOPE)" = 2 ] && [ "$_pa" -gt "$_att" ] && _att=$_pa
+  if [ "$(get_setting GUARD)" = 1 ] && [ "$_att" -ge "$(get_setting GUARD_THRESHOLD)" ] && [ "$(kv_get "$STATE/guard_tripped" ACTION)" != 0 ]; then
+    guard_trip "$_att"
+    echo 1 > "$STATE/attempts"; echo 0 > "$STATE/post_attempts" # the next trip needs new failures
+  fi
+  sync # a crash seconds from now must not lose the count
+  rm -f "$STATE/current"
+}
+ensure_boot() {
+  _bi=$(boot_id); [ -n "$_bi" ] || return 0
+  [ "$(kv_get "$STATE/boot.conf" BOOTID)" = "$_bi" ] && return 0
+  if mkdir "$STATE/.boot-$_bi" 2>/dev/null; then new_boot; else sleep 3; fi
+}
+
 cmd_boot() {
+  HOOK_T0=$(uptime_s)
+  [ "$1" = early ] && rmdir "$BSR_ROOT/.migrating" "$STATE"/.boot-* 2>/dev/null
   init_dirs
   trace "hook $1 called"
   case "$1" in
     early)
-      archive_logs
-      reset_states
-      rm -f "$STATE/skip_boot"
-      if [ -f "$BSR_ROOT/skip_once" ]; then rm -f "$BSR_ROOT/skip_once"; : > "$STATE/skip_boot"; blog "[early] this boot was started with scripts paused (one time)"; fi
-      trace "hook early called (new boot, logs archived)"
-      _att=$(cat "$STATE/attempts" 2>/dev/null)
-      is_num "$_att" || _att=0
-      echo $((_att + 1)) > "$STATE/attempts"
-      _bst=; clock_ok && _bst=$(( $(now) - $(uptime_s) ))
-      printf 'BOOTID=%s\nBOOT_START=%s\n' "$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)" "$_bst" > "$STATE/boot.conf"
-      _re=$(root_env_live); [ -n "$_re" ] && echo "$_re" > "$BSR_ROOT/env.conf"
-      blog "== boot start (Primal Bootscript Manager $BSR_VERSION on $(root_env)) =="
-      clock_ok || blog "[clock] not set yet, so early log lines show seconds since boot (boot+Ns); real times follow once Android sets the clock"
-      if [ "$(get_setting GUARD)" = 1 ] && [ "$_att" -ge "$(get_setting GUARD_THRESHOLD)" ] && [ ! -f "$STATE/guard_tripped" ]; then
-        guard_trip "$_att"
-      fi
-      rm -f "$STATE/current"
+      new_boot
       run_stage early
       ;;
     service)
+      ensure_boot
       blog "[service] start"
       ( wait_boot_completed && { echo 0 > "$STATE/attempts"; blog "[service] boot completed, boot counter reset"; } ) &
       run_stage standard
+      # the post stage may have finished first; these still need their final check
+      [ -f "$STATE/final_done" ] && for _i in $(ids_for_stage standard); do evaluate "$_i" final; done
       if wait_boot_completed; then
         blog "[service] boot completed"
         fix_clock
@@ -1230,11 +1357,12 @@ cmd_boot() {
       fi
       ;;
     post)
+      ensure_boot
+      echo 0 > "$STATE/attempts" # also when service.sh already gave up waiting and took the stage
       # Called by boot-completed.sh. mkdir is the atomic claim so it only ever runs once per boot.
       if mkdir "$STATE/post.lock" 2>/dev/null; then
         blog "[boot-completed] start"
         trace "post stage claimed by boot-completed"
-        echo 0 > "$STATE/attempts"
         run_post_stage
       else
         trace "post stage already claimed, this call does nothing"
@@ -1319,7 +1447,7 @@ prepare_script() { # id  (uses _rsf, _rlf)
 cmd_clean() { # body_b64 -> C|N|kind|orig_b64|clean_b64 per changed line (for the editor preview)
   is_b64 "$1" || { echo "ERR|bad encoding"; return 2; }
   mkdir -p "$STATE"; _ci="$STATE/.ci.$$"; _co="$STATE/.co.$$"
-  printf '%s' "$1" | b64dec > "$_ci"
+  unb64 "$1" > "$_ci"
   clean_script "$_ci" "$_co" || cp "$_ci" "$_co"
   echo "OK"
   clean_diff "$_ci" "$_co" | sed 's/^/C|/'
@@ -1411,7 +1539,7 @@ cmd_review() { # body_b64 [stage]
   is_b64 "$1" || { echo "ERR|bad encoding"; return 2; }
   _stg=${2:-post}; valid_stage "$_stg" || _stg=post
   mkdir -p "$STATE"; RV_ORIG="$STATE/.rv.o.$$"; RV_FILE="$STATE/.rv.c.$$"
-  printf '%s' "$1" | b64dec > "$RV_ORIG"
+  { unb64 "$1" > "$RV_ORIG"; } 2>/dev/null || { rm -f "$RV_ORIG"; echo "FAILED|$NOSPACE"; return 1; } # not "OK": nothing was checked
   clean_script "$RV_ORIG" "$RV_FILE" || cp "$RV_ORIG" "$RV_FILE"
   # syntax first (on the cleaned text, as it will run)
   _so=$(sh -n "$RV_FILE" 2>&1); _sr=$?
@@ -1529,14 +1657,18 @@ hash6() { # stdin = canonical body text -> 6 hex
   else _hv=$(cksum | cut -d' ' -f1); printf '%06x\n' $((_hv % 16777216)); fi
 }
 body_hash() { # file holding the body
-  printf '%s\n' "$(tr -d '\r' < "$1")" | hash6
+  { cat <<EOF
+$(tr -d '\r' < "$1")
+EOF
+  } | hash6
 }
 # sig_split <file>: sets SG_* and writes the body to $SG_BODY and the comment to $SG_COM.
 #   SG_SIGNED 0/1, SG_VER, SG_TS (24 digits), SG_ID (8), SG_CK (6), SG_IMP 0/1, SG_MARK (hidden|visible|empty)
 sig_split() {
+  SG_BAD=0 # 1 = the parts could not be written, so nothing may be saved from them
   SG_SIGNED=0; SG_VER=; SG_TS=; SG_ID=; SG_CK=; SG_IMP=0; SG_MARK=; SG_HASCOM=0
   SG_BODY="$STATE/.sg.b.$$"; SG_COM="$STATE/.sg.c.$$"; _sgf="$STATE/.sg.a.$$"
-  tr -d '\r' < "$1" > "$_sgf"; : > "$SG_COM"
+  tr -d '\r' < "$1" > "$_sgf" 2>/dev/null && : > "$SG_COM" || { SG_BAD=1; return 1; }
   _cls=
   while IFS= read -r _l || [ -n "$_l" ]; do
     _t=${_l#"${_l%%[![:space:]]*}"}
@@ -1568,13 +1700,22 @@ sig_split() {
     _pre=${_cur%"$_cc"}
     case "$_pre" in
       *bb|*bbb|*bbbb)
+        # a body can end in comments of its own: then the checksum matches with them included
+        _own=0
+        if [ "$SG_SIGNED" = 1 ]; then
+          head -n "$_L" "$_sgf" > "$SG_BODY" && [ "$(body_hash "$SG_BODY")" = "$SG_CK" ] && _own=1
+        fi
+        if [ "$_own" = 0 ]; then
         _bb=${_pre%"${_pre##*[!b]}"}
         sed -n "$((${#_pre} + 1)),${_L}p" "$_sgf" | sed -E 's/^#[[:space:]]?//' > "$SG_COM"
-        SG_HASCOM=1; _cur=$_bb; _L=${#_cur} ;;
+        SG_HASCOM=1; _cur=$_bb; _L=${#_cur}
+        fi ;;
     esac
   fi
-  head -n "$_L" "$_sgf" > "$SG_BODY"
+  head -n "$_L" "$_sgf" > "$SG_BODY" 2>/dev/null || SG_BAD=1
+  [ "$_L" -gt 0 ] && [ ! -s "$SG_BODY" ] && SG_BAD=1
   rm -f "$_sgf"
+  return "$SG_BAD"
 }
 sig_clean() { rm -f "$STATE/.sg.b.$$" "$STATE/.sg.c.$$" "$STATE/.sg.a.$$"; }
 # sig_write <out> <body_file> <comment_file|-> <hidden 0/1> <ver|-> <ts24|-> <id|-> <imported 0/1>
@@ -1582,21 +1723,32 @@ sig_clean() { rm -f "$STATE/.sg.b.$$" "$STATE/.sg.c.$$" "$STATE/.sg.a.$$"; }
 sig_write() {
   _o=$1; _bf=$2; _cf=$3; _hid=$4; _sv=$5; _st=$6; _si=$7; _simp=$8
   _w="$STATE/.sg.w.$$"
-  { printf '%s\n' "$(cat "$_bf")"; } > "$_w"
-  [ -s "$_bf" ] || : > "$_w"
   _hascom=0; [ "$_cf" != - ] && [ -s "$_cf" ] && _hascom=1
   _hassig=0; [ "$_sv" != - ] && _hassig=1
-  if [ "$_hascom" = 1 ]; then
-    printf '\n\n' >> "$_w"; printf '%s\n' "$(cat "$_cf")" | sed -E 's/^/# /; s/^# $/#/' >> "$_w"; printf '\n\n\n' >> "$_w"
-  elif [ "$_hid" = 1 ] || [ "$_hassig" = 1 ]; then printf '\n\n\n\n' >> "$_w"; fi
-  [ "$_hid" = 1 ] && printf '%s\n' "$MARK_H" >> "$_w"
-  if [ "$_hassig" = 1 ]; then
-    [ "$_hid" = 1 ] && printf '\n' >> "$_w"
-    _ck=$(body_hash "$_bf"); _ip=; [ "$_simp" = 1 ] && _ip=I
-    printf '# PBSM v%s\n# %s\n# %s%s%s\n' "$_sv" "$_st" "$_ip" "$_si" "$_ck" >> "$_w"
-  fi
-  cat "$_w" > "$_o"    # in place: keeps owner, mode and SELinux label
+  _ck=; [ "$_hassig" = 1 ] && _ck=$(body_hash "$_bf")
+  _ip=; [ "$_simp" = 1 ] && _ip=I
+  [ "${SG_BAD:-0}" = 0 ] && : > "$_w" 2>/dev/null && {
+    { [ ! -s "$_bf" ] || one_nl "$_bf"; } &&
+    if [ "$_hascom" = 1 ]; then
+      printf '\n\n' && { one_nl "$_cf" | sed -E 's/^/# /; s/^# $/#/'; } && printf '\n\n\n'
+    elif [ "$_hid" = 1 ] || [ "$_hassig" = 1 ]; then printf '\n\n\n\n'; fi &&
+    if [ "$_hid" = 1 ]; then printf '%s\n' "$MARK_H"; fi &&
+    if [ "$_hassig" = 1 ]; then
+      if [ "$_hid" = 1 ]; then printf '\n'; fi &&
+      printf '# PBSM v%s\n# %s\n# %s%s%s\n' "$_sv" "$_st" "$_ip" "$_si" "$_ck"
+    fi
+  } > "$_w" 2>/dev/null && put_file "$_w" "$_o"
+  _wr=$?
   rm -f "$_w"
+  return "$_wr"
+}
+# put_file <new> <target>: swaps in the new contents in one step, only once they are completely on
+# disk. The target keeps its owner and mode, and stays as it was if anything goes wrong.
+put_file() {
+  _pn="$STATE/.sg.n.$$"; rm -f "$_pn"
+  if [ -f "$2" ]; then cp -p "$2" "$_pn" 2>/dev/null || { rm -f "$_pn"; return 1; }; fi
+  if cat "$1" > "$_pn" 2>/dev/null && cmp -s "$1" "$_pn" && mv -f "$_pn" "$2" 2>/dev/null; then return 0; fi
+  rm -f "$_pn"; return 1
 }
 # sig_ok: the body still matches the checksum in the signature
 sig_ok() { [ "$SG_SIGNED" = 1 ] && [ "$(body_hash "$SG_BODY")" = "$SG_CK" ]; }
@@ -1641,7 +1793,7 @@ save_file() { # id body_file
   if [ -f "$_sf2" ]; then
     sig_split "$_sf2"
     [ "$SG_MARK" = hidden ] && _hid=1
-    [ -s "$SG_COM" ] && { cp "$SG_COM" "$STATE/.sg.k.$$"; _cf="$STATE/.sg.k.$$"; }
+    [ -s "$SG_COM" ] && { cp "$SG_COM" "$STATE/.sg.k.$$" 2>/dev/null || SG_BAD=1; _cf="$STATE/.sg.k.$$"; }
     if [ "$SG_SIGNED" = 1 ]; then
       _sv=$BSR_VERSION; _ed=$(sigtime); [ "$_ed" = 000000000000 ] && _ed=$(printf '%s' "$SG_TS" | cut -c13-24)
       _ts="$(printf '%s' "$SG_TS" | cut -c1-12)$_ed"; _sid=$SG_ID; _imp=$SG_IMP
@@ -1655,13 +1807,15 @@ save_file() { # id body_file
   elif [ "$NOSIGN" != 1 ]; then
     _sv=$BSR_VERSION; _t=$(sigtime); _ts="$_t$_t"; _sid=$(rand_id)
   fi
-  sig_write "$_sf2" "$2" "$_cf" "$_hid" "$_sv" "$_ts" "$_sid" "$_imp"
+  sig_write "$_sf2" "$2" "$_cf" "$_hid" "$_sv" "$_ts" "$_sid" "$_imp"; _sfr=$?
   rm -f "$STATE/.sg.k.$$"
+  return "$_sfr"
 }
 cmd_get() { # id -> base64 body (without comment, marker and signature)
   valid_id "$1" || return 2
   [ -f "$SCRIPTS/$1.sh" ] || return 1
-  sig_split "$SCRIPTS/$1.sh"; b64enc < "$SG_BODY"; sig_clean
+  sig_split "$SCRIPTS/$1.sh" || { sig_clean; return 1; }
+  b64enc < "$SG_BODY"; sig_clean
 }
 # M|signed|version|created|edited|id|imported|checksum_ok|hidden|comment_b64|legacy
 cmd_meta() {
@@ -1671,7 +1825,7 @@ cmd_meta() {
       _mid=$1; load_conf "$SCRIPTS/$_mid.conf" || true
       sig_split "$SCRIPTS/$_mid.sh"
       if [ "$SG_SIGNED" = 0 ] && [ "$LEGACY" != 1 ] && [ "$_mc" = comment ]; then sig_clean; echo "ERR|sign the script first"; return 1; fi
-      _hid=0; [ "$SG_MARK" = hidden ] && _hid=1; _cf=-; [ -s "$SG_COM" ] && { cp "$SG_COM" "$STATE/.sg.k.$$"; _cf="$STATE/.sg.k.$$"; }
+      _hid=0; [ "$SG_MARK" = hidden ] && _hid=1; _cf=-; [ -s "$SG_COM" ] && { cp "$SG_COM" "$STATE/.sg.k.$$" 2>/dev/null || SG_BAD=1; _cf="$STATE/.sg.k.$$"; }
       case "$_mc" in
         hide) [ "$2" = 1 ] && _hid=1 || _hid=0 ;;
         comment) is_b64 "$2" || { sig_clean; echo "ERR|bad encoding"; return 2; }
@@ -1682,8 +1836,10 @@ cmd_meta() {
       elif [ "$LEGACY" = 1 ] && [ "$_mc" = comment ]; then
         _sv=$BSR_VERSION; _ts=$(sig_ts_default "$SCRIPTS/$_mid.sh"); _sid=$(rand_id); LEGACY=; write_conf "$_mid"
       fi
-      sig_write "$SCRIPTS/$_mid.sh" "$SG_BODY" "$_cf" "$_hid" "$_sv" "$_ts" "$_sid" "$_imp"
-      sig_clean; rm -f "$STATE/.sg.k.$$"; echo "OK" ;;
+      sig_write "$SCRIPTS/$_mid.sh" "$SG_BODY" "$_cf" "$_hid" "$_sv" "$_ts" "$_sid" "$_imp"; _wr=$?
+      sig_clean; rm -f "$STATE/.sg.k.$$"
+      [ "$_wr" = 0 ] || { echo "ERR|$NOSPACE"; return 1; }
+      echo "OK" ;;
     *)
       valid_id "$1" && [ -f "$SCRIPTS/$1.sh" ] || { echo "ERR|no such script"; return 1; }
       load_conf "$SCRIPTS/$1.conf" || true
@@ -1699,7 +1855,7 @@ cmd_sign() {
   valid_id "$1" && [ -f "$SCRIPTS/$1.sh" ] || { echo "ERR|no such script"; return 1; }
   _sgid=$1; load_conf "$SCRIPTS/$_sgid.conf" || true
   sig_split "$SCRIPTS/$_sgid.sh"
-  _hid=0; [ "$SG_MARK" = hidden ] && _hid=1; _cf=-; [ -s "$SG_COM" ] && { cp "$SG_COM" "$STATE/.sg.k.$$"; _cf="$STATE/.sg.k.$$"; }
+  _hid=0; [ "$SG_MARK" = hidden ] && _hid=1; _cf=-; [ -s "$SG_COM" ] && { cp "$SG_COM" "$STATE/.sg.k.$$" 2>/dev/null || SG_BAD=1; _cf="$STATE/.sg.k.$$"; }
   if [ $# -eq 1 ] && [ "$SG_SIGNED" = 1 ]; then _imp=$SG_IMP; _ts=$SG_TS; _sid=$SG_ID
   else
     case "$2" in 0|1) _imp=$2 ;; *) _imp=0 ;; esac
@@ -1707,9 +1863,11 @@ cmd_sign() {
     case "$3" in [0-9]*) printf '%s' "$3" | grep -q -E '^[0-9]{24}$' && _ts=$3 || _ts=$_dts ;; *) _ts=$_dts ;; esac
     case "$4" in [a-z0-9]*) printf '%s' "$4" | grep -q -E '^[a-z0-9]{8}$' && _sid=$4 || _sid=$(rand_id) ;; *) _sid=$(rand_id) ;; esac
   fi
-  LEGACY=; NOSIGN=0; write_conf "$_sgid"
-  sig_write "$SCRIPTS/$_sgid.sh" "$SG_BODY" "$_cf" "$_hid" "$BSR_VERSION" "$_ts" "$_sid" "$_imp"
-  sig_clean; rm -f "$STATE/.sg.k.$$"; echo "OK|$_sid"
+  sig_write "$SCRIPTS/$_sgid.sh" "$SG_BODY" "$_cf" "$_hid" "$BSR_VERSION" "$_ts" "$_sid" "$_imp"; _wr=$?
+  sig_clean; rm -f "$STATE/.sg.k.$$"
+  LEGACY=; NOSIGN=0
+  [ "$_wr" = 0 ] && write_conf "$_sgid" || { echo "ERR|$NOSPACE"; return 1; }
+  echo "OK|$_sid"
 }
 # find <sigid> -> F|script id|edited  (for import: same script already here?)
 cmd_find() {
@@ -1729,13 +1887,14 @@ cmd_duplicate() { # id -> OK|newid  (disabled copy, new signature)
   while [ -f "$SCRIPTS/$_nid.conf" ]; do _nid="d$(rand_id | cut -c1-7)"; done
   sig_split "$SCRIPTS/$1.sh"
   _nm=$(printf '%s' "$NAME_B64" | b64dec); _nn=$(printf '%s (copy)' "$_nm" | b64enc)
-  _hid=0; [ "$SG_MARK" = hidden ] && _hid=1; _cf=-; [ -s "$SG_COM" ] && { cp "$SG_COM" "$STATE/.sg.k.$$"; _cf="$STATE/.sg.k.$$"; }
+  _hid=0; [ "$SG_MARK" = hidden ] && _hid=1; _cf=-; [ -s "$SG_COM" ] && { cp "$SG_COM" "$STATE/.sg.k.$$" 2>/dev/null || SG_BAD=1; _cf="$STATE/.sg.k.$$"; }
   _t=$(sigtime)
-  sig_write "$SCRIPTS/$_nid.sh" "$SG_BODY" "$_cf" "$_hid" "$BSR_VERSION" "$_t$_t" "$(rand_id)" 0
+  sig_write "$SCRIPTS/$_nid.sh" "$SG_BODY" "$_cf" "$_hid" "$BSR_VERSION" "$_t$_t" "$(rand_id)" 0; _wr=$?
   chmod 755 "$SCRIPTS/$_nid.sh" 2>/dev/null
   NAME_B64=$_nn; ENABLED=0; REASON=; LEGACY=; PRIORITY=$(next_priority "$STAGE"); CREATED=$(now)
-  write_conf "$_nid"
-  sig_clean; rm -f "$STATE/.sg.k.$$"; echo "OK|$_nid"
+  sig_clean; rm -f "$STATE/.sg.k.$$"
+  [ "$_wr" = 0 ] && write_conf "$_nid" || { rm -f "$SCRIPTS/$_nid.sh"; echo "ERR|$NOSPACE"; return 1; }
+  echo "OK|$_nid"
 }
 
 
@@ -1745,19 +1904,23 @@ cmd_duplicate() { # id -> OK|newid  (disabled copy, new signature)
 # confirms: it runs as root at every boot, so the UI shows its code and path first.
 next_seq() { # dir -> next number (kept in dir/.seq)
   mkdir -p "$1" 2>/dev/null; _sq=$(cat "$1/.seq" 2>/dev/null); is_num "$_sq" || _sq=0
-  _sq=$((_sq + 1)); echo "$_sq" > "$1/.seq"; echo "$_sq"
+  for _sx in "$1"/t[0-9]* "$1"/[0-9]*; do # never reuse a number, even if .seq was lost
+    _sx=${_sx##*/}; _sx=${_sx#t}; is_num "$_sx" && [ "$_sx" -gt "$_sq" ] && _sq=$_sx
+  done
+  _sq=$((_sq + 1)); echo "$_sq" > "$1/.seq" 2>/dev/null; echo "$_sq"
 }
 trash_put() { # managed <id>  |  found <path> <stage>
   _tn=$(next_seq "$TRASH"); _td="$TRASH/t$_tn"; mkdir -p "$_td" 2>/dev/null || return 1
   _dt=; clock_ok && _dt=$(now)
   case "$1" in
     managed)
-      cp -p "$SCRIPTS/$2.sh" "$_td/script.sh" 2>/dev/null; cp -p "$SCRIPTS/$2.conf" "$_td/script.conf" 2>/dev/null
+      cp -p "$SCRIPTS/$2.sh" "$_td/script.sh" 2>/dev/null && cmp -s "$SCRIPTS/$2.sh" "$_td/script.sh" || { rm -rf "$_td"; return 1; }
+      if [ -f "$SCRIPTS/$2.conf" ]; then cp -p "$SCRIPTS/$2.conf" "$_td/script.conf" 2>/dev/null || { rm -rf "$_td"; return 1; }; fi
       load_conf "$SCRIPTS/$2.conf" || true
-      printf 'KIND=managed\nORIG_ID=%s\nDELETED=%s\nNAME_B64=%s\nSTAGE=%s\n' "$2" "$_dt" "$NAME_B64" "$STAGE" > "$_td/info" ;;
+      printf 'KIND=managed\nORIG_ID=%s\nDELETED=%s\nNAME_B64=%s\nSTAGE=%s\n' "$2" "$_dt" "$NAME_B64" "$STAGE" 2>/dev/null > "$_td/info" || { rm -rf "$_td"; return 1; } ;;
     found)
-      cp -p "$2" "$_td/script.sh" 2>/dev/null
-      printf 'KIND=found\nDEST=%s\nDELETED=%s\nNAME_B64=%s\nSTAGE=%s\n' "$2" "$_dt" "$(printf '%s' "${2##*/}" | b64enc)" "$3" > "$_td/info" ;;
+      cp -p "$2" "$_td/script.sh" 2>/dev/null && cmp -s "$2" "$_td/script.sh" || { rm -rf "$_td"; return 1; }
+      printf 'KIND=found\nDEST=%s\nDELETED=%s\nNAME_B64=%s\nSTAGE=%s\n' "$2" "$_dt" "$(printf '%s' "${2##*/}" | b64enc)" "$3" 2>/dev/null > "$_td/info" || { rm -rf "$_td"; return 1; } ;;
     *) return 1 ;;
   esac
   return 0
@@ -1802,11 +1965,13 @@ cmd_trash() { # list | peek tid | restore tid [confirmed] | delete tid | empty
             case "$_dest" in /data/adb/post-fs-data.d/*|/data/adb/service.d/*) ;; *) echo "ERR|not a boot folder"; return 2 ;; esac
             case "${_dest##*/}" in *[!A-Za-z0-9._-]*|'') echo "ERR|bad name"; return 2 ;; esac
             [ -e "$_dest" ] && { echo "ERR|a file with that name exists now"; return 1; }
-            mkdir -p "${_dest%/*}" 2>/dev/null; cp -p "$_d/script.sh" "$_dest" && rm -rf "$_d" && echo "OK|$_dest"
+            mkdir -p "${_dest%/*}" 2>/dev/null; cp -p "$_d/script.sh" "$_dest" 2>/dev/null && cmp -s "$_d/script.sh" "$_dest" || { rm -f "$_dest"; echo "ERR|$NOSPACE"; return 1; }
+            rm -rf "$_d"; echo "OK|$_dest"
           else
             _oid=$(kv_get "$_d/info" ORIG_ID); valid_id "$_oid" || _oid=$(rand_id)
             while [ -f "$SCRIPTS/$_oid.conf" ] || [ -f "$SCRIPTS/$_oid.sh" ]; do _oid="r$(rand_id | cut -c1-7)"; done
-            cp -p "$_d/script.sh" "$SCRIPTS/$_oid.sh"; cp -p "$_d/script.conf" "$SCRIPTS/$_oid.conf"
+            cp -p "$_d/script.sh" "$SCRIPTS/$_oid.sh" 2>/dev/null && cmp -s "$_d/script.sh" "$SCRIPTS/$_oid.sh" && cp -p "$_d/script.conf" "$SCRIPTS/$_oid.conf" 2>/dev/null || {
+              rm -f "$SCRIPTS/$_oid.sh" "$SCRIPTS/$_oid.conf"; echo "ERR|could not restore it, it is still in the trash"; return 1; }
             chmod 755 "$SCRIPTS/$_oid.sh" 2>/dev/null; rm -rf "$_d"; echo "OK|$_oid"
           fi ;;
       esac
@@ -1826,11 +1991,14 @@ cmd_snapshot() {
       case "$2" in ''|*[!a-z0-9-]*) echo "ERR|bad reason"; return 2 ;; esac
       ls "$SCRIPTS"/*.conf >/dev/null 2>&1 || { echo "OK|none"; return 0; }
       _sn=$(next_seq "$SNAPS"); _sd="$SNAPS/$_sn"; mkdir -p "$_sd" 2>/dev/null || { echo "ERR|cannot create"; return 1; }
-      cp -rp "$SCRIPTS" "$_sd/" 2>/dev/null
-      for _f in "$SETTINGS_F" "$UI_F" "$ERRPAT_F" "$IGNPAT_F"; do [ -f "$_f" ] && cp -p "$_f" "$_sd/"; done
+      cp -rp "$SCRIPTS" "$_sd/" 2>/dev/null || { rm -rf "$_sd"; echo "ERR|$NOSPACE"; return 1; }
+      for _f in "$SETTINGS_F" "$UI_F" "$ERRPAT_F" "$IGNPAT_F"; do
+        [ -f "$_f" ] || continue
+        cp -p "$_f" "$_sd/" 2>/dev/null || { rm -rf "$_sd"; echo "ERR|$NOSPACE"; return 1; }
+      done
       _cnt=$(ls "$SCRIPTS"/*.conf 2>/dev/null | wc -l)
       _tm=; clock_ok && _tm=$(now)
-      printf 'REASON=%s\nTIME=%s\nCOUNT=%s\nVERSION=%s\n' "$2" "$_tm" "$_cnt" "$BSR_VERSION" > "$_sd/info"
+      printf 'REASON=%s\nTIME=%s\nCOUNT=%s\nVERSION=%s\n' "$2" "$_tm" "$_cnt" "$BSR_VERSION" 2>/dev/null > "$_sd/info" || { rm -rf "$_sd"; echo "ERR|$NOSPACE"; return 1; }
       _keep=$(get_setting SNAPSHOT_KEEP)
       ls -1 "$SNAPS" 2>/dev/null | grep -E '^[0-9]+$' | sort -rn | tail -n +$((_keep + 1)) | while read -r _o; do rm -rf "$SNAPS/$_o"; done
       echo "OK|$_sn" ;;
@@ -1840,10 +2008,16 @@ cmd_snapshot() {
       done ;;
     restore)
       is_num "$2" && [ -d "$SNAPS/$2" ] || { echo "ERR|no such backup"; return 1; }
-      cmd_snapshot create before-rollback >/dev/null
-      rm -rf "$SCRIPTS"; cp -rp "$SNAPS/$2/scripts" "$SCRIPTS" 2>/dev/null || mkdir -p "$SCRIPTS"
-      for _f in settings.conf ui.conf error-patterns.txt ignore-patterns.txt; do [ -f "$SNAPS/$2/$_f" ] && cp -p "$SNAPS/$2/$_f" "$BSR_ROOT/$_f"; done
-      rm -f "$STATE"/*.state; echo "OK" ;;
+      # Work from a full copy: the backup taken next can push this one out of the list, and
+      # the current scripts are only replaced once everything needed is safely on disk.
+      _rt="$BSR_ROOT/.restore"; rm -rf "$_rt"
+      cp -rp "$SNAPS/$2" "$_rt" 2>/dev/null && [ -d "$_rt/scripts" ] || { rm -rf "$_rt"; echo "ERR|could not read that backup, nothing was changed"; return 1; }
+      cmd_snapshot create before-rollback >/dev/null || { rm -rf "$_rt"; echo "ERR|could not back up the current scripts, nothing was changed"; return 1; }
+      mv "$SCRIPTS" "$_rt/replaced" && mv "$_rt/scripts" "$SCRIPTS" || {
+        [ -d "$SCRIPTS" ] || mv "$_rt/replaced" "$SCRIPTS"
+        echo "ERR|could not put the backup in place, your scripts were kept"; return 1; }
+      for _f in settings.conf ui.conf error-patterns.txt ignore-patterns.txt; do [ -f "$_rt/$_f" ] && cp -p "$_rt/$_f" "$BSR_ROOT/$_f"; done
+      rm -rf "$_rt"; rm -f "$STATE"/*.state; echo "OK" ;;
     delete) is_num "$2" || return 2; rm -rf "$SNAPS/$2"; echo "OK" ;;
     *) return 2 ;;
   esac
@@ -1922,14 +2096,15 @@ cmd_found() { # view|check|import|hide|delete <path_b64> ...
       _nid="$_bs-$(rand_id | cut -c1-4)"
       while [ -f "$SCRIPTS/$_nid.conf" ]; do _nid="$_bs-$(rand_id | cut -c1-4)"; done
       _oc=$(file_epoch "$FP" W); _om=$(file_epoch "$FP" Y); [ -n "$_oc" ] || _oc=$_om
-      sig_split "$FP"; _fb=$(b64enc < "$SG_BODY"); _wasx=0; [ -x "$FP" ] && _wasx=1; sig_clean
+      sig_split "$FP" || { sig_clean; echo "ERR|$NOSPACE"; return 1; }
+      _fb=$(b64enc < "$SG_BODY"); _wasx=0; [ -x "$FP" ] && _wasx=1; sig_clean # not executable = it was switched off
       trash_put found "$FP" "$_fs" || { echo "ERR|could not make a backup copy"; return 1; }
       _ns=0; [ "$3" = nosign ] && _ns=1 # the user chose not to sign it
-      _res=$(cmd_save "$_nid" "$_fs" 1 "$(printf '%s' "$FPB" | b64enc)" "$_fb" 0 0 0 auto "" "" 0 "" 0 0 0 0 0 "$_ns")
+      _res=$(cmd_save "$_nid" "$_fs" "$_wasx" "$(printf '%s' "$FPB" | b64enc)" "$_fb" 0 0 0 auto "" "" 0 "" 0 0 0 0 0 "$_ns")
       case "$_res" in OK*) ;; *) echo "ERR|import failed: $_res"; return 1 ;; esac
       if [ "$_ns" = 1 ]; then :
       elif [ -n "$_oc" ]; then cmd_sign "$_nid" 1 "$(epoch_sigtime "$_oc")$(epoch_sigtime "${_om:-$_oc}")" >/dev/null; else cmd_sign "$_nid" 1 >/dev/null; fi
-      if [ "$(cmd_get "$_nid" | b64dec)" != "$(printf '%s' "$_fb" | b64dec)" ]; then
+      if [ "$(cmd_get "$_nid")" != "$_fb" ]; then
         rm -f "$SCRIPTS/$_nid.sh" "$SCRIPTS/$_nid.conf"; echo "ERR|the saved copy did not match the original, so nothing was imported and the original was left alone"; return 1
       fi
       if ! rm -f "$FP" 2>/dev/null || [ -e "$FP" ]; then
@@ -1942,9 +2117,9 @@ cmd_found() { # view|check|import|hide|delete <path_b64> ...
       [ -w "$FP" ] || { echo "ERR|cannot write"; return 1; }
       [ "$(found_kind "$FP")" = sh ] || { echo "ERR|not a text script"; return 1; }
       sig_split "$FP"
-      _cf=-; [ -s "$SG_COM" ] && { cp "$SG_COM" "$STATE/.sg.k.$$"; _cf="$STATE/.sg.k.$$"; }
+      _cf=-; [ -s "$SG_COM" ] && { cp "$SG_COM" "$STATE/.sg.k.$$" 2>/dev/null || SG_BAD=1; _cf="$STATE/.sg.k.$$"; }
       if [ "$SG_SIGNED" = 1 ]; then sig_write "$FP" "$SG_BODY" "$_cf" "$3" "$SG_VER" "$SG_TS" "$SG_ID" "$SG_IMP"
-      else sig_write "$FP" "$SG_BODY" "$_cf" "$3" - - - 0; fi
+      else sig_write "$FP" "$SG_BODY" "$_cf" "$3" - - - 0; fi || { sig_clean; rm -f "$STATE/.sg.k.$$"; echo "ERR|$NOSPACE"; return 1; }
       sig_clean; rm -f "$STATE/.sg.k.$$" "$STATE/scan.cache"; echo "OK" ;;
     delete)
       trash_put found "$FP" "$_fs" || { echo "ERR|could not move it to the trash"; return 1; }
@@ -1983,7 +2158,7 @@ cmd_save() {
   valid_id "$1" || { echo "ERR|bad id"; return 2; }
   valid_stage "$2" || { echo "ERR|bad stage"; return 2; }
   case "$3" in 0|1) ;; *) echo "ERR|bad enabled flag"; return 2 ;; esac
-  is_b64 "$4" && is_b64 "$5" || { echo "ERR|bad encoding"; return 2; }
+  is_b64 "$4" && is_b64 "$5" && [ $((${#5} % 4)) = 0 ] || { echo "ERR|bad encoding"; return 2; }
   [ -n "$4" ] || { echo "ERR|name required"; return 2; }
   _id=$1; _stg=$2; _en=$3; _nm=$4; _body=$5
   _has_opts=0
@@ -2008,8 +2183,10 @@ cmd_save() {
     _has_opts=1
   fi
   # the body from the editor never carries the footer; if someone pasted one, drop it
-  _sb="$STATE/.save.$$"; printf '%s' "$_body" | b64dec > "$_sb.raw"
-  sig_split "$_sb.raw"; cat "$SG_BODY" > "$_sb"; sig_clean; rm -f "$_sb.raw"
+  _sb="$STATE/.save.$$"
+  { unb64 "$_body" > "$_sb.raw" && sig_split "$_sb.raw" && cat "$SG_BODY" > "$_sb"; } 2>/dev/null; _sr=$?
+  sig_clean; rm -f "$_sb.raw"
+  [ "$_sr" = 0 ] || { rm -f "$_sb"; echo "ERR|$NOSPACE"; return 1; }
   if load_conf "$SCRIPTS/$_id.conf"; then
     _prio=$PRIORITY
     { [ "$STAGE" = "$_stg" ] && is_num "$_prio"; } || _prio=$(next_priority "$_stg")
@@ -2028,17 +2205,20 @@ cmd_save() {
       [ -n "$_o_ns" ] && NOSIGN=$_o_ns
     fi
   fi
-  save_file "$_id" "$_sb"; rm -f "$_sb"
+  _isnew=0; [ -f "$SCRIPTS/$_id.sh" ] || _isnew=1
+  save_file "$_id" "$_sb"; _sr=$?; rm -f "$_sb"
+  [ "$_sr" = 0 ] || { echo "ERR|$NOSPACE"; return 1; }
   chmod 755 "$SCRIPTS/$_id.sh" 2>/dev/null
-  write_conf "$_id"
+  write_conf "$_id" || { [ "$_isnew" = 1 ] && rm -f "$SCRIPTS/$_id.sh"; echo "ERR|$NOSPACE"; return 1; }
   rm -f "$STATE/$_id.state"
   echo "OK|$_id"
 }
 
 cmd_delete() { # id -> moved to the trash (see trash)
   valid_id "$1" || return 2
-  [ -f "$SCRIPTS/$1.sh" ] || { echo "OK"; return 0; }
-  trash_put managed "$1" && rm -f "$SCRIPTS/$1.sh" "$SCRIPTS/$1.conf" "$STATE/$1.state" "$STATE/$1.pid" "$STATE/$1.clean.sh" "$LOGS/$1.log"
+  [ -f "$SCRIPTS/$1.sh" ] || { rm -f "$SCRIPTS/$1.conf" "$STATE/$1.state" "$STATE/$1.pid"; echo "OK"; return 0; }
+  trash_put managed "$1" || { echo "ERR|could not move it to the trash, nothing was deleted"; return 1; }
+  rm -f "$SCRIPTS/$1.sh" "$SCRIPTS/$1.conf" "$STATE/$1.state" "$STATE/$1.pid" "$STATE/$1.clean.sh" "$LOGS/$1.log"
   echo "OK"
 }
 cmd_order() { # stage id,id,id  (first id runs first)
@@ -2051,7 +2231,7 @@ cmd_order() { # stage id,id,id  (first id runs first)
     [ "$STAGE" = "$1" ] || continue
     _n=$((_n + 10))
     PRIORITY=$_n
-    write_conf "$_i"
+    write_conf "$_i" || { echo "ERR|$NOSPACE"; return 1; }
   done
   echo "OK|$_n"
 }
@@ -2060,15 +2240,16 @@ cmd_ign() { # id codes(comma list of review codes to stop showing for this scrip
   valid_id "$1" || return 2
   load_conf "$SCRIPTS/$1.conf" || { echo "ERR|no such script"; return 1; }
   case "$2" in *[!a-z0-9,_-]*) echo "ERR|bad codes"; return 2 ;; esac
-  REVIEW_IGN=$2; write_conf "$1"; echo "OK"
+  REVIEW_IGN=$2; write_conf "$1" || { echo "ERR|$NOSPACE"; return 1; }
+  echo "OK"
 }
 
 cmd_toggle() { # id 0|1
   valid_id "$1" || return 2
   case "$2" in 0|1) ;; *) return 2 ;; esac
-  load_conf "$SCRIPTS/$1.conf" || return 1
+  load_conf "$SCRIPTS/$1.conf" || { echo "ERR|no such script"; return 1; }
   ENABLED=$2; [ "$2" = 1 ] && REASON=
-  write_conf "$1"
+  write_conf "$1" || { echo "ERR|$NOSPACE"; return 1; }
   echo "OK"
 }
 
@@ -2116,7 +2297,7 @@ cmd_check() { # body_b64 -> syntax check
   is_b64 "$1" || { echo "ERR|bad encoding"; return 2; }
   mkdir -p "$STATE"
   _t="$STATE/.syn.$$"
-  printf '%s' "$1" | b64dec > "$_t"
+  unb64 "$1" > "$_t"
   _out=$(sh -n "$_t" 2>&1); _rc=$?
   rm -f "$_t"
   if [ "$_rc" = 0 ]; then echo "OK"; else echo "ERR|$(printf '%s' "$_out" | sed "s#$_t#script#g" | b64enc)"; fi
@@ -2212,18 +2393,18 @@ cmd_savelog() { # name_b64 chunk_b64 new|append [file]
   case "$3" in
     new)
       _nm=$(printf '%s' "$1" | b64dec | tr -c 'A-Za-z0-9._-' '_' | cut -c1-60)
-      _nm=$(printf '%s' "$_nm" | sed 's/^[._-]*//')
+      _nm=$(printf '%s' "$_nm" | sed 's/^[._-]*//; s/\.\.*/./g')
       [ -n "$_nm" ] || _nm="pasted-$(date +%Y%m%d-%H%M%S)"
       case "$_nm" in *.txt|*.log) ;; *) _nm="$_nm.txt" ;; esac
       _fn=$_nm; _k=1
       while [ -e "$SAVED/$_fn" ]; do _fn="${_nm%.*}-$_k.${_nm##*.}"; _k=$((_k + 1)); done
-      printf '%s' "$2" | b64dec > "$SAVED/$_fn"
+      unb64 "$2" > "$SAVED/$_fn" 2>/dev/null || { rm -f "$SAVED/$_fn"; echo "ERR|$NOSPACE"; return 1; }
       prune_saved
       echo "F|$_fn"
       ;;
     append)
       valid_file "$4" && [ -f "$SAVED/$4" ] || { echo "ERR|bad file"; return 2; }
-      printf '%s' "$2" | b64dec >> "$SAVED/$4"
+      unb64 "$2" >> "$SAVED/$4" 2>/dev/null || { echo "ERR|$NOSPACE"; return 1; }
       echo "F|$4"
       ;;
     *) return 2 ;;
@@ -2235,7 +2416,13 @@ cmd_pat() { # get|set|reset  err|ign  [b64]
   init_dirs
   case "$1" in
     get) b64enc < "$_pf" ;;
-    set) is_b64 "$3" || return 2; printf '%s' "$3" | b64dec > "$_pf"; echo "OK" ;;
+    set) is_b64 "$3" || return 2
+      _pt="$STATE/.pat.$$"; unb64 "$3" > "$_pt" 2>/dev/null || { rm -f "$_pt"; echo "ERR|$NOSPACE"; return 1; }
+      _pb=$(tr -d '\r' < "$_pt" | grep -Ev '^[[:space:]]*(#|$)' | while IFS= read -r _pl; do pat_ok "$_pl" || { printf '%s' "$_pl"; break; }; done)
+      [ -z "$_pb" ] || { rm -f "$_pt"; echo "ERR|not a valid pattern: $_pb"; return 1; }
+      put_file "$_pt" "$_pf"; _pr=$?; rm -f "$_pt"
+      [ "$_pr" = 0 ] || { echo "ERR|$NOSPACE"; return 1; }
+      echo "OK" ;;
     reset) default_err_patterns > "$ERRPAT_F"; default_ign_patterns > "$IGNPAT_F"; echo "OK" ;;
     *) return 2 ;;
   esac
@@ -2261,7 +2448,8 @@ cmd_settings() { # get | set KEY VALUE | ui KEY VALUE
       is_num "$_sv" || { echo "ERR|numbers only"; return 2; }
       set -- $(range_for "$_sk")
       if [ "$_sv" -lt "$1" ] || [ "$_sv" -gt "$2" ]; then echo "ERR|$_sk must be between $1 and $2"; return 2; fi
-      kv_set "$SETTINGS_F" "$_sk" "$_sv"; echo "OK"
+      kv_set "$SETTINGS_F" "$_sk" "$_sv" || { echo "ERR|$NOSPACE"; return 1; }
+      echo "OK"
       ;;
     str) # str get|set KEY [value]   (WAIT_CUSTOM_B64 ACTION_CMD_B64 ACTION_RECENT_B64 ACTION_FAV_B64 = base64, lists use commas; ACTION_MODE = a word)
       case "$3" in
@@ -2275,7 +2463,8 @@ cmd_settings() { # get | set KEY VALUE | ui KEY VALUE
           b64) case "$4" in *[!A-Za-z0-9+/=,]*) echo "ERR|bad value"; return 2 ;; esac; [ "${#4}" -le 20000 ] || { echo "ERR|too long"; return 2; } ;;
           mode) case "$4" in health|pause|runall|retry|selftest|diag|backup|custom) ;; *) echo "ERR|bad mode"; return 2 ;; esac ;;
         esac
-        kv_set "$SETTINGS_F" "$3" "$4"; echo "OK"
+        kv_set "$SETTINGS_F" "$3" "$4" || { echo "ERR|$NOSPACE"; return 1; }
+      echo "OK"
       else echo "ERR|bad value"; return 2; fi
       ;;
     ui)
@@ -2287,7 +2476,8 @@ cmd_settings() { # get | set KEY VALUE | ui KEY VALUE
         TRIPPY_SEED) case "$3" in *[!0-9,-]*) return 2 ;; esac; [ "${#3}" -le 60 ] || return 2 ;;
         *) return 2 ;;
       esac
-      kv_set "$UI_F" "$2" "$3"; echo "OK"
+      kv_set "$UI_F" "$2" "$3" || { echo "ERR|$NOSPACE"; return 1; }
+      echo "OK"
       ;;
     *) return 2 ;;
   esac
@@ -2310,16 +2500,19 @@ cmd_all() { # state | disable | enable [keep|all]
       done
       echo "A|$_p|$_m|$_g"
       ;;
-    disable) : > "$SKIP_F"; blog "[all] Disable all: every script is paused"; echo "OK" ;;
+    disable) : > "$SKIP_F"; [ -f "$SKIP_F" ] || { echo "ERR|$NOSPACE"; return 1; }
+      blog "[all] Disable all: every script is paused"; echo "OK" ;;
     enable)
       rm -f "$SKIP_F" "$BSR_ROOT/paused_by_uninstall"
+      [ -f "$SKIP_F" ] && { echo "ERR|$NOSPACE"; return 1; }
       _n=0
       if [ "$2" = all ]; then
         for _i in $(all_ids); do
           load_conf "$SCRIPTS/$_i.conf" || continue
           [ "$ENABLED" = 1 ] && continue
           [ "$REASON" = guard ] && continue
-          ENABLED=1; REASON=; write_conf "$_i"; _n=$((_n + 1))
+          ENABLED=1; REASON=; write_conf "$_i" || { echo "ERR|$NOSPACE"; return 1; }
+          _n=$((_n + 1))
         done
       fi
       blog "[all] Enable all: scripts resumed${_n:+ ($_n switched back on)}"
@@ -2339,12 +2532,14 @@ cmd_guard() { # info | clear | reenable
         echo "G|0|||||"
       fi
       ;;
-    clear) rm -f "$STATE/guard_tripped"; echo 0 > "$STATE/attempts"; echo "OK" ;;
+    clear)
+      rm -f "$STATE/guard_tripped"; [ -f "$STATE/guard_tripped" ] && { echo "ERR|$NOSPACE"; return 1; }
+      echo 0 > "$STATE/attempts"; echo 0 > "$STATE/post_attempts"; echo "OK" ;;
     reenable)
       for _i in $(all_ids); do
         load_conf "$SCRIPTS/$_i.conf" || continue
         [ "$REASON" = guard ] || continue
-        ENABLED=1; REASON=; write_conf "$_i"
+        ENABLED=1; REASON=; write_conf "$_i" || { echo "ERR|$NOSPACE"; return 1; }
       done
       echo "OK"
       ;;
@@ -2357,8 +2552,8 @@ cmd_backup() { # write name chunk new|append | list | read name
     write)
       valid_file "$2" && is_b64 "$3" || { echo "ERR|bad args"; return 2; }
       mkdir -p "$BACKUP_DIR" 2>/dev/null || { echo "ERR|cannot create $BACKUP_DIR"; return 1; }
-      if [ "$4" = new ]; then printf '%s' "$3" | b64dec > "$BACKUP_DIR/$2"
-      else printf '%s' "$3" | b64dec >> "$BACKUP_DIR/$2"; fi
+      if [ "$4" = new ]; then unb64 "$3" > "$BACKUP_DIR/$2"
+      else unb64 "$3" >> "$BACKUP_DIR/$2"; fi 2>/dev/null || { echo "ERR|$NOSPACE"; return 1; }
       echo "OK|$BACKUP_DIR/$2"
       ;;
     list)
@@ -2465,6 +2660,7 @@ cmd_power() {
         paused) : > "$BSR_ROOT/skip_once"; _w= ;;
         *) echo "ERR|unknown mode"; return 2 ;;
       esac
+      echo 0 > "$STATE/post_attempts" # a restart you asked for is not a crash
       sync; echo "OK"
       ( sleep 2; do_reboot "$_w" ) > /dev/null 2>&1 &
       ;;
@@ -2512,7 +2708,7 @@ act_health() {
   echo "Primal Bootscript Manager $BSR_VERSION"
   echo "Phone up for $(fmt_dur "$(uptime_s)")"
   if [ -f "$SKIP_F" ]; then echo "Scripts: PAUSED (they will not run at boot)"; else echo "Scripts: active"; fi
-  if [ -f "$STATE/guard_tripped" ]; then echo "Bootloop guard: TRIPPED, super-early scripts were switched off (see Settings)"; else echo "Bootloop guard: fine"; fi
+  if [ -f "$STATE/guard_tripped" ]; then if [ "$(kv_get "$STATE/guard_tripped" ACTION)" = 0 ]; then echo "Bootloop guard: TRIPPED, safe mode is skipping scripts (see Settings)"; else echo "Bootloop guard: TRIPPED, it switched scripts off (see Settings)"; fi; else echo "Bootloop guard: fine"; fi
   _hn=0; _hok=0; _hbad=0
   for _st in early standard post; do
     echo ""; echo "== $(stage_title "$_st") =="
@@ -2523,7 +2719,7 @@ act_health() {
       _s=${S_STATE:-pending}; [ "$ENABLED" = 1 ] || _s=disabled
       case "$_s" in ok|ran) _tag="[ OK ]"; _hok=$((_hok + 1)) ;; warn) _tag="[ ?? ]" ;; error) _tag="[FAIL]"; _hbad=$((_hbad + 1)) ;; disabled) _tag="[ off]" ;; skipped) _tag="[skip]" ;; running) _tag="[ ...]" ;; *) _tag="[ -- ]" ;; esac
       _du=
-      if is_num "$S_START" && is_num "$S_END" && [ "$S_END" -ge "$S_START" ]; then _du=" ($(fmt_dur $((S_END - S_START))))"; fi
+      if is_epoch "$S_START" && is_epoch "$S_END" && [ "$S_END" -ge "$S_START" ]; then _du=" ($(fmt_dur $((S_END - S_START))))"; fi
       _d=$(printf '%s' "$S_DETAIL" | b64dec)
       echo "$_tag $(script_name "$_i")${_du}"
       [ -n "$_d" ] && [ "$_s" != ok ] && echo "       $_d"
@@ -2537,8 +2733,8 @@ act_health() {
 }
 
 act_pause() {
-  if [ -f "$SKIP_F" ]; then cmd_all enable >/dev/null; echo "Scripts RESUMED. They will run at the next boot."
-  else cmd_all disable >/dev/null; echo "Scripts PAUSED. Nothing will run at the next boot. Run this action again to resume."; fi
+  if [ -f "$SKIP_F" ]; then cmd_all enable >/dev/null || { echo "FAILED: $NOSPACE"; return 1; }; echo "Scripts RESUMED. They will run at the next boot."
+  else cmd_all disable >/dev/null || { echo "FAILED: $NOSPACE. Scripts are NOT paused."; return 1; }; echo "Scripts PAUSED. Nothing will run at the next boot. Run this action again to resume."; fi
 }
 
 act_run_ids() { # list of ids
@@ -2627,7 +2823,6 @@ act_backup() {
     for _i in $(all_ids); do
       load_conf "$SCRIPTS/$_i.conf" || continue
       [ -f "$SCRIPTS/$_i.sh" ] || continue
-      _body=$(cmd_get "$_i")
       _m=$(cmd_meta "$_i" | head -n 1)
       _sg=0; _sver=; _scr=; _sed=; _sid=; _simp=0; _shid=0; _scm=
       case "$_m" in M\|*) IFS='|' read -r _x _sg _sver _scr _sed _sid _simp _y _shv _scm _z <<EOM
@@ -2636,9 +2831,10 @@ EOM
         [ "$_shv" = hidden ] && _shid=1 ;; esac
       [ "$_first" = 1 ] || printf ','
       _first=0
-      printf '{"id":"%s","nameB64":"%s","stage":"%s","enabled":%s,"priority":%s,"timeout":%s,"retries":%s,"bg":%s,"check":"%s","verifyB64":"%s","expectB64":"%s","waitMask":%s,"waitCustomB64":"%s","waitLimit":%s,"waitFail":%s,"delay":%s,"requirePrev":%s,"stop":%s,"bodyB64":"%s"' \
+      printf '{"id":"%s","nameB64":"%s","stage":"%s","enabled":%s,"priority":%s,"timeout":%s,"retries":%s,"bg":%s,"check":"%s","verifyB64":"%s","expectB64":"%s","waitMask":%s,"waitCustomB64":"%s","waitLimit":%s,"waitFail":%s,"delay":%s,"requirePrev":%s,"stop":%s,"bodyB64":"' \
         "$_i" "$NAME_B64" "$STAGE" "$(_tf "$ENABLED")" "${PRIORITY:-0}" "${TIMEOUT:-0}" "${RETRIES:-0}" "$(_tf "$BG")" "$CHECK" "$VERIFY_B64" "$EXPECT_B64" \
-        "${WAIT_MASK:-0}" "$WAIT_CUSTOM_B64" "${WAIT_LIMIT:-0}" "$(_tf "$WAIT_FAIL")" "${DELAY:-0}" "$(_tf "$REQUIRE_PREV")" "$(_tf "$STOP_ON_FAIL")" "$_body"
+        "${WAIT_MASK:-0}" "$WAIT_CUSTOM_B64" "${WAIT_LIMIT:-0}" "$(_tf "$WAIT_FAIL")" "${DELAY:-0}" "$(_tf "$REQUIRE_PREV")" "$(_tf "$STOP_ON_FAIL")"
+      cmd_get "$_i" || echo '!'; printf '"' # "!" is not base64: marks the file as failed below
       if [ "$_sg" = 1 ]; then
         printf ',"sig":{"signed":true,"version":"%s","created":"%s","edited":"%s","sigId":"%s","imported":%s,"hidden":%s,"commentB64":"%s"}' "$_sver" "$_scr" "$_sed" "$_sid" "$(_tf "$_simp")" "$(_tf "$_shid")" "$_scm"
       fi
@@ -2652,6 +2848,7 @@ EOM
     done
     printf '},"waitCustomB64":"%s","patternsB64":{"err":"%s","ign":"%s"}}\n' "$(kv_get "$SETTINGS_F" WAIT_CUSTOM_B64)" "$(b64enc < "$ERRPAT_F" 2>/dev/null)" "$(b64enc < "$IGNPAT_F" 2>/dev/null)"
   } > "$_bf" 2>/dev/null
+  if ! tail -c 4 "$_bf" 2>/dev/null | grep -q '}}' || grep -q '!"' "$_bf"; then rm -f "$_bf"; echo "FAILED: the backup could not be written. $NOSPACE"; return 1; fi
   echo "Saved: $_bf"
   echo "$(ls "$SCRIPTS"/*.conf 2>/dev/null | wc -l) script(s), your settings and error patterns. The theme is not in a quick backup."
 }
