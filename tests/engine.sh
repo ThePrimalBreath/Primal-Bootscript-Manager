@@ -2,11 +2,12 @@
 # Engine tests: data safety, bootloop guard and boot flow. Needs no phone: every test gets its own
 # temporary data folder. Run all with `sh tests/engine.sh`, or one group with `sh tests/engine.sh guard`.
 cd "$(dirname "$0")/.." || exit 1
+E="$PWD/tests/engine.sh"
 P="$PWD/module/bin/pbsr"
 if [ $# = 0 ]; then
   O=$(mktemp -d); trap 'rm -rf "$O"' EXIT
   G="save trash snapshots settings found review guard post flow limits"
-  for g in $G; do (sh "$0" "$g" > "$O/$g" 2>&1; echo $? > "$O/$g.rc") & done; wait
+  for g in $G; do (timeout 240 sh "$E" "$g" < /dev/null > "$O/$g" 2>&1; r=$?; [ $r = 124 ] && echo "FAIL $g: took too long" >> "$O/$g"; echo $r > "$O/$g.rc") & done; wait
   bad=0
   for g in $G; do cat "$O/$g"; [ "$(cat "$O/$g.rc")" = 0 ] || bad=1; done
   [ $bad = 0 ] && echo "ENGINE TESTS PASSED" || echo "ENGINE TESTS FAILED"
@@ -16,6 +17,8 @@ T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 export BSR_ROOT="$T/data" BSR_BACKUP_DIR="$T/bk" BSR_MODDIR="$PWD/module" BSR_POST_GRACE=1 BSR_POST_SETTLE=1
 mkdir "$T/bin" "$T/full"
 printf '#!/bin/sh\n[ "$1" = sys.boot_completed ] && echo 1\nexit 0\n' > "$T/bin/getprop"
+# Android's cmd and su: here `cmd` can be the Windows Command Prompt, which waits for typing for ever
+for c in cmd su; do printf '#!/bin/sh\necho "not available in tests"\nexit 1\n' > "$T/bin/$c"; chmod +x "$T/bin/$c"; done
 # a full disk: copies and writes come out empty and report an error
 for c in cp cat; do printf '#!/bin/sh\necho "No space left on device" >&2\nexit 1\n' > "$T/full/$c"; done
 chmod +x "$T/bin/getprop" "$T/full/cp" "$T/full/cat"; PATH="$T/bin:$PATH"; export PATH
@@ -111,11 +114,18 @@ flow)
   save q post 'echo quick' 1; save slow standard 'sleep 6; echo done'
   pb boot early; pb boot service & sleep 2; pb boot post; r=$(st slow); wait
   [ "$r" != error ]; ok $? "a slow standard script is not called failed while it runs (was '$r')"; is "$(st slow)" ok 'and is checked when it ends'
+  i=0; while [ -f "$ST/q.pid" ] && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done; sleep 1
   is "$(st q)" ok 'a quick background script keeps its result'
   if [ -r /proc/sys/kernel/random/boot_id ]; then
     echo BOOTID=other > "$ST/boot.conf"; mkdir -p "$ST/post.lock"; : > "$T/n"; save n post "echo x >> '$T/n'"; pb boot post
     is "$(wc -l < "$T/n" | tr -d ' ')" 1 'the post stage runs without the early hook (late load)'
   fi
+  sed -n '/^cmd=\$1/,$!p' "$P" > "$T/lib.sh"
+  sh -c '. "$1"; init_dirs; state_write q running "" 1 "" 0 0 0 x 1; _n=0
+    eval "real_$(sed -n "/^load_state() {/,/^}/p" "$1")"
+    load_state() { real_load_state "$@"; _r=$?; _n=$((_n + 1)); [ $_n = 1 ] && state_write q ran 0 1 2 0 0 0 x 1; return $_r; }
+    evaluate q final' x "$T/lib.sh" > /dev/null 2>&1
+  is "$(st q)" ok 'a result that arrives during the final check is kept'
   mkdir -p "$D/.migrating"; pb boot early; [ ! -d "$D/.migrating" ]; ok $? 'a leftover migration lock is cleared'
   ;;
 limits)

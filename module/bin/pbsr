@@ -680,11 +680,16 @@ evaluate() { # id [final]
   if [ -z "$_en" ]; then
     _pidf="$STATE/$_id.pid"
     if [ -f "$_pidf" ] && kill -0 "$(cat "$_pidf" 2>/dev/null)" 2>/dev/null; then
-      state_write "$_id" running "" "$_st" "" 0 0 0 "Still running" "$_at"
-    else
-      state_write "$_id" error "" "$_st" "" 0 0 0 "Did not finish (stopped by the system, a time limit or a reboot)" "$_at"
+      # it writes its own result when it ends, so only touch the file if it does not say "running" yet
+      [ "$S_STATE" = running ] || state_write "$_id" running "" "$_st" "" 0 0 0 "Still running" "$_at"
+      return 0
     fi
-    return 0
+    # it may have ended since the state was read; the result is always written before the pid goes
+    load_state "$STATE/$_id.state"; _rc=$S_EXIT; _en=$S_END; _at=$S_ATTEMPTS
+    if [ -z "$_en" ]; then
+      state_write "$_id" error "" "$_st" "" 0 0 0 "Did not finish (stopped by the system, a time limit or a reboot)" "$_at"
+      return 0
+    fi
   fi
 
   if [ "$_rc" != 0 ]; then
@@ -1267,7 +1272,7 @@ guard_trip() { # attempts
 
 # Post-boot stage: optional wait (Settings), then the scripts, then the final check.
 run_post_stage() {
-  ( sleep 300; cmd_scan force >/dev/null 2>&1 ) > /dev/null 2>&1 &   # scripts found on the phone: scan once, 5 min after boot
+  ( sleep 300; [ -d "$SCRIPTS" ] && cmd_scan force >/dev/null 2>&1 ) > /dev/null 2>&1 &   # scripts found on the phone: scan once, 5 min after boot
   _pd=$(get_setting POST_DELAY); [ "$_pd" -gt 0 ] && sleep "$_pd"
   wait_post_condition
   fix_clock
