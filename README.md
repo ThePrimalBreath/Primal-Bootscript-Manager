@@ -1,13 +1,13 @@
 <div align="center">
 
-# Primal Bootscript Manager
+<h1><img src="assets/header.png" alt="Primal Bootscript Manager" width="820"></h1>
 
 **Create and manage custom shell bootscripts from a WebUI, with success checks, logs, a bootloop guard and backups**
 
-[![Release](https://img.shields.io/github/v/release/ThePrimalBreath/Primal-Bootscript-Manager?style=flat-square)](https://github.com/ThePrimalBreath/Primal-Bootscript-Manager/releases/latest)
-[![Build](https://img.shields.io/github/actions/workflow/status/ThePrimalBreath/Primal-Bootscript-Manager/build.yml?style=flat-square)](https://github.com/ThePrimalBreath/Primal-Bootscript-Manager/actions/workflows/build.yml)
-[![Downloads](https://img.shields.io/github/downloads/ThePrimalBreath/Primal-Bootscript-Manager/total?style=flat-square)](https://github.com/ThePrimalBreath/Primal-Bootscript-Manager/releases)
-[![License](https://img.shields.io/github/license/ThePrimalBreath/Primal-Bootscript-Manager?style=flat-square)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/ThePrimalBreath/Primal-Bootscript-Manager?style=flat-square&labelColor=1f092e&color=3f6e17)](https://github.com/ThePrimalBreath/Primal-Bootscript-Manager/releases/latest)
+[![Build](https://img.shields.io/github/actions/workflow/status/ThePrimalBreath/Primal-Bootscript-Manager/build.yml?style=flat-square&labelColor=1f092e)](https://github.com/ThePrimalBreath/Primal-Bootscript-Manager/actions/workflows/build.yml)
+[![Downloads](https://img.shields.io/github/downloads/ThePrimalBreath/Primal-Bootscript-Manager/total?style=flat-square&labelColor=1f092e&color=3f6e17)](https://github.com/ThePrimalBreath/Primal-Bootscript-Manager/releases)
+[![License](https://img.shields.io/github/license/ThePrimalBreath/Primal-Bootscript-Manager?style=flat-square&labelColor=1f092e&color=3f6e17)](LICENSE)
 
 </div>
 
@@ -79,3 +79,13 @@ Bug reports and ideas are welcome through the [issue forms](https://github.com/T
 ## License
 
 Free to use with credit; derivative works must use the same license. [GPL-3.0](LICENSE) © Primal Breath, with an attribution term under section 7(b) set out in [NOTICE.md](NOTICE.md).
+
+<div align="center">
+<br>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/divider-dark.png">
+  <img src="assets/divider-light.png" alt="" width="420">
+</picture>
+<br>
+<a href="https://github.com/ThePrimalBreath">More from Primal Breath</a>
+</div>
