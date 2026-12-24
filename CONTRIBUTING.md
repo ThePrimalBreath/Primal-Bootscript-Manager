@@ -40,5 +40,5 @@ node tests/run.js       # runs the engine for real in a temp dir, drives the UI
 ## Commits and releases
 
 - Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/): `feat:`, `fix:`, `docs:`, `chore:`.
-- To release: raise `version` and `versionCode` in `module/module.prop`, match them in `module/update.json` (including the zip name in `zipUrl`), add the version to `CHANGELOG.md`, commit, then push a tag equal to the version (for example `v1.1`).
-- The Release workflow checks that the tag, `module.prop` and `update.json` agree, builds the zip, and publishes it with a `.sha256` file. Re-running it replaces the release.
+- To release: raise `version` and `versionCode` in `module/module.prop`, match them in `module/update.json` (including the zip name in `zipUrl`), add the version to `CHANGELOG.md`, commit, then push **only** a tag equal to the version (for example `git push origin v1.1`). Push `main` after the release is published: root managers read `update.json` from `main`, and would offer a zip that does not exist yet.
+- The Release workflow checks that the tag, `module.prop` and `update.json` agree, builds the zip, and publishes it with a `.sha256` file. It refuses to replace a version that is already released.
