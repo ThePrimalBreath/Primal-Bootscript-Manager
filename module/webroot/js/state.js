@@ -21,6 +21,7 @@ const S = {
   logs: null,
   backups: null,
   edit: null,
+  update: null, // result of the last update check (updates.js)
   homeScroll: 0,
   dragging: false,
 };

@@ -77,7 +77,7 @@ const b64 = (s) => Buffer.from(s).toString('base64');
   ok(fs.readdirSync(T + '/bk').some((f) => /backup/.test(f)), 'backup file written');
   const bk = fs.readdirSync(T + '/bk').find((f) => /primal-bootscript-manager-backup/.test(f));
   const j = JSON.parse(fs.readFileSync(T + '/bk/' + bk, 'utf8'));
-  ok(j.appVersion === '1.0' && j.scripts.length === 3, 'backup json: appVersion ' + j.appVersion + ', scripts ' + j.scripts.length);
+  ok(j.appVersion === pb('version').trim() && j.scripts.length === 3, 'backup json: appVersion ' + j.appVersion + ', scripts ' + j.scripts.length);
   await p2.click('[data-act="restore-file"]'); await p2.waitForTimeout(2000);
   const rd = await p2.innerText('#modal-root');
   ok(/Restore/.test(rd) && /Selective/.test(rd) && /Matches this version/.test(rd), 'restore dialog with version check');

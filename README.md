@@ -40,13 +40,13 @@ A bootscript creation and management module for KernelSU, Magisk and APatch. Man
 
 ## Install
 
-1. Download `primal-bootscript-manager-v1.0.zip` from [Releases](https://github.com/ThePrimalBreath/Primal-Bootscript-Manager/releases/latest).
+1. Download `primal-bootscript-manager-v1.1.zip` from [Releases](https://github.com/ThePrimalBreath/Primal-Bootscript-Manager/releases/latest).
 2. Flash it in your root manager and reboot.
 3. Open the WebUI:
    - **KernelSU:** tap the module's WebUI button.
    - **Magisk / APatch:** use a WebUI host such as WebUI X or MMRL and enable its advanced (exec) API for this module once.
 
-Updating keeps your scripts, settings and logs. Before each update it also saves a safety copy of your scripts and settings. Just in case. Root managers that support `updateJson` offer new versions automatically.
+Updating keeps your scripts, settings and logs. Before each update it also saves a safety copy of your scripts and settings. Just in case. Root managers that support `updateJson`, such as KernelSU Next, show an Update button on the module when a new version is out and download it from this repository. You can also check yourself in the app with **Settings > Updates**.
 
 ## Usage
 

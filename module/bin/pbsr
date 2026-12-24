@@ -9,7 +9,7 @@
 # bashisms, no `local`. Every value that reaches a file name or a command is
 # validated.
 
-BSR_VERSION="1.0"
+BSR_VERSION="1.1"
 BSR_ROOT="${BSR_ROOT:-/data/adb/primal-bootscript-manager}"
 SCRIPTS="$BSR_ROOT/scripts"
 STATE="$BSR_ROOT/state"
@@ -2633,6 +2633,26 @@ cmd_about_live() {
   _ai data "$BSR_ROOT"
 }
 
+# ---------------------------------------------------------- updates
+# update info -> U|installed code|running version|code waiting for a reboot|its version (the last two can be empty)
+# Installing an update replaces the live module.prop at once, while this engine and the app stay the old ones until
+# the reboot. So the running version is the engine's own, not the one in module.prop.
+# update open -> opens the download page in the browser
+# The app itself asks GitHub what the newest version is (webroot/js/updates.js).
+RELEASES_URL="https://github.com/ThePrimalBreath/Primal-Bootscript-Manager/releases/latest"
+UPDATE_DIR="${BSR_UPDATE_DIR:-/data/adb/modules_update/primal-bootscript-manager}"
+prop_of() { sed -n "s/^$2=//p" "$1/module.prop" 2>/dev/null | head -n 1 | tr -cd 'A-Za-z0-9._-'; } # folder key
+cmd_update() {
+  case "$1" in
+    info) _ud=$(module_dir); echo "U|$(prop_of "$_ud" versionCode)|v$BSR_VERSION|$(prop_of "$UPDATE_DIR" versionCode)|$(prop_of "$UPDATE_DIR" version)" ;;
+    open)
+      _uo=$(am start --user current -a android.intent.action.VIEW -d "$RELEASES_URL" 2>&1); _ur=$?
+      case "$_ur:$_uo" in 0:*Error*|[!0]*) echo "ERR|$(printf '%s' "$_uo" | tail -n 1 | cut -c1-150)"; return 1 ;; esac
+      echo "OK" ;;
+    *) return 2 ;;
+  esac
+}
+
 # ---------------------------------------------------------- power menu
 # power list -> M|id|label|detail for every mode this phone can do; power do <id>
 is_qcom() {
@@ -2913,6 +2933,7 @@ case "$cmd" in
   home) cmd_home ;;
   page) cmd_page "$@" ;;
   about) cmd_about ;;
+  update) cmd_update "$@" ;;
   verify) cmd_verify "$@" ;;
   check) cmd_check "$@" ;;
   logs) cmd_logs ;;

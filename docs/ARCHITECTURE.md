@@ -18,7 +18,7 @@ State lives outside the module, in `/data/adb/primal-bootscript-manager`:
 | `skip_all`                     | emergency stop: no script runs while it exists               |
 
 Environment overrides used by the tests: `BSR_ROOT`, `BSR_BACKUP_DIR`,
-`BSR_MODDIR`.
+`BSR_MODDIR`, `BSR_UPDATE_DIR`.
 
 ## WebUI: `module/webroot`
 
@@ -31,6 +31,7 @@ order; they share one global scope (classic scripts, `'use strict'`).
 | `util.js`, `backend.js`, `state.js`                          | helpers, `pbsr` calls, shared state `S` |
 | `nav.js`                                                     | pages and the Android back stack        |
 | `home.js`, `editor.js`, `logs.js`, `settings.js`, `found.js` | pages                                   |
+| `updates.js`                                                 | update check against GitHub             |
 | `themes.js`, `menus.js`                                      | theming, popup menus, power menu        |
 | `actions.js`                                                 | `data-act` click/input dispatch         |
 | `main.js`                                                    | start-up                                |

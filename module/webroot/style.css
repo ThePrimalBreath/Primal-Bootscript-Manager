@@ -1265,6 +1265,25 @@ mark {
 .mf-on .empty {
   font-size: 16px;
 }
+.up-h {
+  margin: 8px 0 2px;
+  font-weight: 500;
+}
+.up-li,
+.up-p {
+  margin: 0 0 4px;
+  overflow-wrap: anywhere;
+}
+.up-li {
+  display: list-item;
+  margin-left: 20px;
+}
+#update-card .chips {
+  margin: 8px 0;
+}
+.up-btns {
+  margin-top: 12px;
+}
 .about h2 {
   font-size: 22px;
   line-height: 30px;

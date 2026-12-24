@@ -59,6 +59,17 @@ They are listed under Settings > Backup & restore > Safety copies. Restore puts
 everything back the way it was; your current setup is saved as a new safety copy
 first, so a restore can be undone. Long-press a safety copy to delete it.
 
+## Updates
+
+Settings > Updates > Check for updates asks GitHub for the newest version. If
+there is one, it lists what changed and opens the download page for you. If you
+installed an update but haven't rebooted yet, it says so. Nothing is contacted
+until you tap the button.
+
+Your root manager can also update the module by itself: KernelSU Next and other
+managers that read `updateJson` show Update on the module when a new version is
+out, and download it from GitHub. The module has to be switched on for that.
+
 ## Logs
 
 `/data/adb/primal-bootscript-manager/logs`: the current boot, earlier boots, a trace log

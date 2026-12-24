@@ -6,7 +6,7 @@ E="$PWD/tests/engine.sh"
 P="$PWD/module/bin/pbsr"
 if [ $# = 0 ]; then
   O=$(mktemp -d); trap 'rm -rf "$O"' EXIT
-  G="save trash snapshots settings found review guard post flow limits"
+  G="save trash snapshots settings found review guard post flow limits update"
   for g in $G; do (timeout 240 sh "$E" "$g" < /dev/null > "$O/$g" 2>&1; r=$?; [ $r = 124 ] && echo "FAIL $g: took too long" >> "$O/$g"; echo $r > "$O/$g.rc") & done; wait
   bad=0
   for g in $G; do cat "$O/$g"; [ "$(cat "$O/$g.rc")" = 0 ] || bad=1; done
@@ -139,6 +139,25 @@ settings put global bar 9
 fi
 settings put global foo 2 tag default')" 0 0 0 auto "" "" > /dev/null
   has "$(pb run rb)" 'R|ok' 'read-back judges only the last value that was really set'
+  ;;
+update)
+  # what root managers read to offer an update; a mistake here cuts everyone off from new versions
+  J="$BSR_MODDIR/update.json"; M="$BSR_MODDIR/module.prop"; R=ThePrimalBreath/Primal-Bootscript-Manager
+  j() { sed -n "s/.*\"$1\": *\"*\([^\",]*\).*/\1/p" "$J"; }; m() { sed -n "s/^$1=//p" "$M"; }
+  is "$(m updateJson)" "https://raw.githubusercontent.com/$R/main/module/update.json" 'module.prop points to the update file on GitHub'
+  is "$(j version)" "$(m version)" 'both files name the same version'; is "$(j versionCode)" "$(m versionCode)" 'and the same version code'
+  is "v$(pb version)" "$(m version)" 'and so does the engine'
+  V=$(m version); is "$(j zipUrl)" "https://github.com/$R/releases/download/$V/primal-bootscript-manager-$V.zip" 'the download is the zip of that release'
+  is "$(j changelog)" "https://raw.githubusercontent.com/$R/main/CHANGELOG.md" 'the changelog link is right'
+  grep -q "^## \[${V#v}\]" CHANGELOG.md; ok $? 'and the changelog has an entry for it'
+  export BSR_UPDATE_DIR="$T/upd"
+  is "$(pb update info)" "U|$(m versionCode)|$V||" 'info gives the installed version'
+  mkdir "$T/upd"; printf 'version=v9.9|x\r\nversionCode=99\r\n' > "$T/upd/module.prop"
+  is "$(pb update info)" "U|$(m versionCode)|$V|99|v9.9x" 'and an update that waits for a reboot'
+  printf '#!/bin/sh\necho "$@" > "%s/am.txt"\necho "Starting: Intent"\n' "$T" > "$T/bin/am"; chmod +x "$T/bin/am"
+  is "$(pb update open)" OK 'open starts the browser'; has "$(cat "$T/am.txt")" "https://github.com/$R/releases/latest" 'on the download page'
+  printf '#!/bin/sh\necho "Error: Activity not started, unable to resolve Intent"\n' > "$T/bin/am"
+  has "$(pb update open)" 'ERR|' 'a phone without a browser is reported'
   ;;
 esac
 exit $fails

@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## [Unreleased]
 
+## [1.1] - 2026-12-24
+
+### Added
+
+- A **Check for updates** button at the top of Settings. It shows whether a newer version is out, what changed in it, and a button that opens the download page. It contacts GitHub only when you tap it.
+
 ## [1.0] - 2026-12-22
 
 First public release.
@@ -27,5 +33,6 @@ First public release.
 - Scripts can be up to 90 KB in the editor.
 - The bootloop guard does not catch a script that restarts the phone more than 30 seconds after the post-boot stage ends.
 
-[Unreleased]: https://github.com/ThePrimalBreath/Primal-Bootscript-Manager/compare/v1.0...HEAD
+[Unreleased]: https://github.com/ThePrimalBreath/Primal-Bootscript-Manager/compare/v1.1...HEAD
+[1.1]: https://github.com/ThePrimalBreath/Primal-Bootscript-Manager/compare/v1.0...v1.1
 [1.0]: https://github.com/ThePrimalBreath/Primal-Bootscript-Manager/releases/tag/v1.0

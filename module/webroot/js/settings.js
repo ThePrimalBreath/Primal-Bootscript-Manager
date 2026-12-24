@@ -75,6 +75,7 @@ function settingsHTML() {
     : '';
   return `${topbarBack('Settings')}
   <div class="wrap">
+    <section class="card" id="update-card" aria-live="polite">${updateInner()}</section>
     ${appearanceHTML()}
     <section class="card"><h2>All scripts</h2>
       <p class="muted" style="margin:0 0 12px">Pause or resume every script at once. Each script keeps its own on/off setting.</p>

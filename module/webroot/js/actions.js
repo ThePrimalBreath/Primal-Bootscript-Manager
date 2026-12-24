@@ -311,6 +311,8 @@ const actions = {
     S.stack.pop();
     render();
   },
+  'update-check': () => checkUpdate(),
+  'update-open': () => openDownloadPage(),
   'test-notify': async () => {
     const r = await bsr([
       'notify',
